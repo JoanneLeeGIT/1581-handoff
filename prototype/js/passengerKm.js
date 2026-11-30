@@ -10,8 +10,36 @@ export const FORMULAS = {
   coef1: { label: '客運人數 × 月底營業里程 × 1', menu: '× 1　點到點預約專車', coefficient: 1, note: '點到點預約專車' },
 };
 export const FORMULA_KEYS = Object.keys(FORMULAS);
-/** 新路線、或舊資料沒有記錄公式時用的預設公式。 */
+/** 舊資料（系統計算但沒有記錄公式）顯示用的公式。新填的月份不預設，要業者自己選（2026-11-30 確認 #40）。 */
 export const DEFAULT_FORMULA = 'coef075';
+
+/**
+ * 某格目前的延人公里設定：'manual'／'computed'／'unset'（還沒選）。
+ * 舊資料只有數字、沒有 passengerKmSource 時視為系統計算。
+ */
+export function kmSourceOf(vals) {
+  if (vals?.passengerKmSource === 'manual' || vals?.passengerKmSource === 'computed') return vals.passengerKmSource;
+  return typeof vals?.passengerKm === 'number' && vals.passengerKmSource === undefined ? 'computed' : 'unset';
+}
+
+/**
+ * 從一份月報的 fields 取出各路線各組的延人公里設定（「跟上個月相同設定」用）：
+ * { [routeNo]: { [group]: { source, formula } } }，沒選過的格子不列。
+ */
+export function kmSettingsOf(fields) {
+  const out = {};
+  for (const [routeNo, groups] of Object.entries(fields?.routes ?? {})) {
+    for (const [g, vals] of Object.entries(groups ?? {})) {
+      const source = kmSourceOf(vals);
+      if (source === 'unset') continue;
+      (out[routeNo] ??= {})[g] = { source, formula: source === 'computed' ? formulaOf(vals.passengerKmFormula) : null };
+    }
+  }
+  return out;
+}
+
+/** 延人公里設定的簡短說明，例如「× 0.75　沿途接駁…」或「自行填寫」。 */
+export const kmSettingLabel = (s) => (s.source === 'manual' ? '自行填寫' : FORMULAS[formulaOf(s.formula)].menu);
 
 export const SOURCES = ['manual', 'computed'];
 

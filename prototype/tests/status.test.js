@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getStatus, applyAction, STATUS } from '../js/status.js';
+import { getStatus, applyAction, STATUS, canSaveDraft } from '../js/status.js';
 
 const OP = 'op_a';
 const ctx = (extra = {}) => ({ operatorId: OP, ownOperatorId: OP, ...extra });
@@ -82,11 +82,22 @@ test('roles are enforced', () => {
   assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'readonly', c).ok, false);
   assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'operator', ctx({ yearMonth: '2026-10', today: '2026-11-03' })).ok, false);
   assert.equal(applyAction(null, 'submit', 'operator', { yearMonth: '2026-11', today: '2026-11-05', operatorId: 'op_b', ownOperatorId: OP }).ok, false);
-  assert.throws(() => applyAction(null, 'submit', 'admin', c));
+  assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'admin', c).ok, false, '系統管理者不檢核月報');
+  assert.throws(() => applyAction(null, 'submit', 'nobody', c));
 });
 
 test('applyAction does not mutate its input', () => {
   const before = { reviewState: 'reviewing' };
   applyAction(before, 'markCompleted', 'county', { yearMonth: '2026-10', today: '2026-11-03', operatorId: OP });
   assert.equal(before.reviewState, 'reviewing');
+});
+
+test('儲存草稿：只有還沒送出過、開放填報或逾期未繳的月份可以（#45）', () => {
+  assert.equal(canSaveDraft(null, '2026-10', '2026-11-05'), true); // 開放填報
+  assert.equal(canSaveDraft({ reviewState: 'none', versions: [], draft: {} }, '2026-10', '2026-11-20'), true); // 逾期未繳
+  assert.equal(canSaveDraft(null, '2026-11', '2026-11-05'), false); // 未開始
+  assert.equal(canSaveDraft({ reviewState: 'reviewing', versions: [{ versionNo: 1 }] }, '2026-10', '2026-11-05'), false);
+  assert.equal(canSaveDraft({ reviewState: 'needsUpdate', versions: [{ versionNo: 1 }] }, '2026-10', '2026-11-05'), false);
+  // 草稿不改變狀態
+  assert.equal(getStatus({ reviewState: 'none', draft: { fields: {} } }, '2026-10', '2026-11-05'), 'open');
 });

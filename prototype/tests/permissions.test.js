@@ -2,9 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { can, ROLES, canChangeServiceMode } from '../js/permissions.js';
 
-test('only three roles exist', () => {
-  assert.deepEqual([...ROLES].sort(), ['county', 'operator', 'readonly']);
-  assert.throws(() => can('admin', 'view'));
+test('four roles exist', () => {
+  assert.deepEqual([...ROLES].sort(), ['admin', 'county', 'operator', 'readonly']);
+  assert.throws(() => can('nobody', 'view'));
+});
+
+test('票證由系統管理者（THI）檢核、刪檔，縣府只檢視（#43）', () => {
+  for (const a of ['view', 'export', 'reviewTicket', 'deleteTicketFile', 'commentTicket']) assert.equal(can('admin', a), true, a);
+  for (const a of ['markCompleted', 'markNeedsUpdate', 'editData', 'submit', 'uploadTicket', 'comment']) assert.equal(can('admin', a), false, a);
+  for (const a of ['reviewTicket', 'deleteTicketFile', 'commentTicket']) assert.equal(can('county', a), false, a);
+  const own = { operatorId: 'a', ownOperatorId: 'a' };
+  assert.equal(can('operator', 'commentTicket', own), true);
+  assert.equal(can('operator', 'reviewTicket', own), false);
 });
 
 test('county can review, handle change requests, export, comment and resolve threads', () => {
@@ -48,5 +57,6 @@ test('operator cannot review or export', () => {
 test('operators and read-only users can never change a route service mode', () => {
   assert.equal(canChangeServiceMode('operator'), false);
   assert.equal(canChangeServiceMode('readonly'), false);
-  assert.throws(() => canChangeServiceMode('admin'));
+  assert.equal(canChangeServiceMode('admin'), false);
+  assert.throws(() => canChangeServiceMode('nobody'));
 });

@@ -1,6 +1,6 @@
 // 導覽列：照線上系統（ds.thigov.com/HauBus）的結構與樣式；圖示沿用 Figma 匯出的檔案。
 // 目前頁面由 mountSidebar 的 active 決定（月報及票證上傳、每月任務）。左上角選單按鈕可收合成只剩圖示，並記住使用者的選擇。
-import { getSession, getOperator, COUNTY_USER } from '../store.js';
+import { getSession, getOperator, COUNTY_USER, ADMIN_USER } from '../store.js';
 import { esc } from './common.js';
 
 const A = 'assets/figma/';
@@ -10,7 +10,8 @@ function userInfo() {
   const s = getSession();
   if (s.role === 'operator') return { role: '業者', name: getOperator(s.operatorId)?.name ?? '' };
   if (s.role === 'readonly') return { role: '唯讀單位', name: '監理站／區研中心' };
-  return { role: '系統管理員', name: COUNTY_USER };
+  if (s.role === 'admin') return { role: '系統管理員', name: ADMIN_USER };
+  return { role: '縣府交通科', name: COUNTY_USER };
 }
 
 const icon = (file) => `<span class="hb-ic"><img src="${A}${file}" width="24" height="24" alt=""></span>`;

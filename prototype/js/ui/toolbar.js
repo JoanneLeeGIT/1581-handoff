@@ -2,6 +2,7 @@
 import { getOperators, setSession, sessionValue, resetDemo } from '../store.js';
 import { getToday, setToday, realToday } from '../clock.js';
 import { esc } from './common.js';
+import { OPERATOR_TYPES } from '../operators.js';
 
 export function mountToolbar(el, onChange) {
   const val = sessionValue();
@@ -11,10 +12,11 @@ export function mountToolbar(el, onChange) {
       <strong class="text-warning-emphasis"><i class="bi bi-tools"></i> 原型工具列</strong>
       <label class="d-flex align-items-center gap-2">角色
         <select id="tb-role" class="form-select form-select-sm w-auto">
-          ${opt('county', '縣府交通科（可檢核）')}
+          ${opt('county', '縣府交通科（月報檢核）')}
+          ${opt('admin', '系統管理者 THI（票證檢核）')}
           ${opt('readonly', '唯讀單位（監理站／區研中心）')}
           <optgroup label="業者（僅自己單位）">
-            ${getOperators().map((o) => opt(`operator:${o.id}`, `${o.name}${o.type === 'happybus' ? `（幸福巴士 ${o.happybusVersion}）` : ''}`)).join('')}
+            ${getOperators().map((o) => opt(`operator:${o.id}`, `${o.name}${o.type === 'happybus' ? `（幸福巴士 ${o.happybusVersion}）` : o.type === 'urban' ? '' : `（${OPERATOR_TYPES[o.type]?.label ?? ''}）`}`)).join('')}
           </optgroup>
         </select>
       </label>

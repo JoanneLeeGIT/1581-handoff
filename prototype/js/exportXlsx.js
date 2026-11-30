@@ -49,6 +49,29 @@ export async function driverWorkbook(ExcelJS, buffer, entries, dim, yearMonth, t
   return { wb, count: entries.length };
 }
 
+// ---------- 多個月份合成一個檔案（2026-11-30 確認 #46） ----------
+
+/** 複製工作表到另一本活頁簿（含儲存格樣式、合併、欄寬、列印設定）。 */
+function copySheet(wb, src, name) {
+  const ws = wb.addWorksheet(name);
+  const model = src.model;
+  ws.model = { ...model, mergeCells: model.merges, id: ws.id, name, orderNo: ws.orderNo };
+  return ws;
+}
+
+/**
+ * 同一種表格的多個月份放在同一個 Excel：parts＝[{ wb, sheets: [{ index, name }] }]（依月份順序），
+ * 每個月的資料工作表依序複製過來；範本的「編製說明」只放一份在最後。只有一個月份時直接用那一本。
+ */
+export function combineWorkbooks(ExcelJS, parts) {
+  if (parts.length === 1) return parts[0].wb;
+  const out = new ExcelJS.Workbook();
+  for (const p of parts) for (const s of p.sheets) copySheet(out, p.wb.worksheets[s.index], s.name);
+  const notes = parts[0]?.wb.worksheets.find((w) => w.name === '編製說明');
+  if (notes) copySheet(out, notes, notes.name);
+  return out;
+}
+
 // ---------- 路線別（縣府自行彙整格式，沒有交通部範本，直接畫） ----------
 
 const FONT = '新細明體';
@@ -71,9 +94,10 @@ const ATTRS = ['免收費', '公路轉市區', '幸福巴士', '幸福小黃', '
  * 路線別營運概況（2026-11-27 確認 #12）：照縣府自行彙整的版面——第 1 列標題、第 2 列統計期、第 3–5 列三層表頭，
  * 第 6 列起每條路線一列，最後「總   計」列（A:J 合併，統計欄用 SUM 公式）。sheetName 例「11505_ALL」。
  */
-export function routeWorkbook(ExcelJS, entries, yearMonth, { operatorId, sheetName } = {}) {
+export function routeWorkbook(ExcelJS, entries, yearMonth, { operatorId, sheetName, wb = new ExcelJS.Workbook() } = {}) {
+  // wb：傳入時把這個月份加成既有活頁簿的一張工作表（多個月份放同一個檔案，#46）
   const sheet = buildRouteSheet(entries, yearMonth, operatorId);
-  const wb = new ExcelJS.Workbook();
+  if (sheet.rows.length <= 1) return { wb, count: 0 }; // 只有總計列＝沒有路線
   const ws = wb.addWorksheet(sheetName ?? '路線別');
   const { groups } = sheet;
   const nCols = 10 + groups.length * STAT_KEYS.length + 1;

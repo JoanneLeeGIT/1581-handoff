@@ -92,8 +92,8 @@ export const ROLES = [
   { id: 't1', name: '幸福巴士 1.0', intro: '本頁適用於幸福巴士 1.0 營運單位（秀林、新城、瑞穗、壽豐、鳳林、豐濱、吉安鄉公所；吉安目前暫停營運）。請於每月 10 日前完成車輛資料更新並確認班次明細，15 日前提送營運概況月報（幸福巴士暫不需上傳票證資料）；路線停駛或異動時，請即時登錄通阻事件。補貼申報及年度營運計畫請依指定月份辦理。', items: [I.veh, I.trips, I.mrepUp, I.block, I.subm, I.plan, I.comp, I.view], ops: (o) => o.type === 'happybus' && o.happybusVersion !== '2.0' },
   { id: 't2', name: '幸福巴士 2.0', intro: '本頁適用於幸福巴士 2.0 營運單位（富里雷門、華經資訊〔已完成系統介接〕、卓溪及萬榮之羅山、卓清、馬遠社區發展協會）。請於每月期限內完成車輛資料更新及營運概況月報提送，每季提供派車單資料；路線停駛或異動時，請即時登錄通阻事件。補貼請透過「補貼監理」功能申報。', items: [I.veh, I.mrepUp, I.block, I.disp, I.subm, I.plan, I.comp, I.view], ops: (o) => o.type === 'happybus' && o.happybusVersion === '2.0' },
   { id: 't3', name: '市區公車', intro: '本頁適用於市區公車業者（興東、華聯、太魯閣、統聯、東台灣客運之市區路線）。請於每月 10 日前完成車輛資料更新並確認班次明細，15 日前提送營運概況月報及上傳票證資料，每半年申報補貼，每年填報營運計畫書。', items: [I.veh, I.trips, I.mrepUp, I.tixUp, I.subm, I.plan, I.comp, I.view], ops: (o) => o.type === 'urban' },
-  { id: 't4', name: '公路客運', intro: '本頁適用於公路客運業者。公路客運帳號開放旅運分析相關功能（首頁、營運績效、空間運量分析）。請於每月 15 日前在「月報及票證上傳」提送營運概況月報並上傳票證資料；公路客運不需登錄車輛資料，亦不需申報補貼及營運計畫。操作問題請洽線上客服。', items: [I.mrepUp, I.tixUp, I.comp, I.view] },
-  { id: 't5', name: '市民小巴', intro: '本頁適用於市民小巴營運單位。固定線（如太魯閣客運）請於每月 15 日前在「月報及票證上傳」提送營運概況月報並上傳票證資料；預約線（太魯閣客運、雷門）請每月提送營運概況月報，並每季提供派車單資料。市民小巴不需登錄車輛資料。', items: [I.mrepUp, { ...I.tixUp, scope: '僅固定線' }, { ...I.disp, scope: '僅預約線' }, I.comp, I.view] },
+  { id: 't4', name: '公路客運', intro: '本頁適用於公路客運業者。公路客運帳號開放旅運分析相關功能（首頁、營運績效、空間運量分析）。請於每月 15 日前在「月報及票證上傳」提送營運概況月報並上傳票證資料；公路客運不需登錄車輛資料，亦不需申報補貼及營運計畫。操作問題請洽線上客服。', items: [I.mrepUp, I.tixUp, I.comp, I.view], ops: (o) => o.type === 'highway' },
+  { id: 't5', name: '市民小巴', intro: '本頁適用於市民小巴營運單位。固定線（如太魯閣客運）請於每月 15 日前在「月報及票證上傳」提送營運概況月報並上傳票證資料；預約線（太魯閣客運、雷門）請每月提送營運概況月報，並每季提供派車單資料。市民小巴不需登錄車輛資料。', items: [I.mrepUp, { ...I.tixUp, scope: '僅固定線' }, { ...I.disp, scope: '僅預約線' }, I.comp, I.view], ops: (o) => o.type === 'minibus' },
   { id: 't6', name: '縣府（交通科）', intro: '本頁為縣府交通科應辦理之檢核、審查及評鑑作業。幸福巴士、市區客運業者應於每月 15 日前提送上個月月底的營運概況月報，請於期限後、月底上架前完成檢核。資料收集通知、催繳及上架由系統廠商辦理，請參閱「THI（系統廠商）」分頁。', items: [G.mrchk, G.hrev, G.plan, G.eval, G.alert, G.trend, G.audit] },
   { id: 'thi', name: 'THI（系統廠商）', intro: '本頁為系統廠商（THI）應辦理之資料維運作業，包括資料收集通知、未提送單位催繳、資料上架、通阻回報追蹤及準點率計算。縣府應辦事項請參閱「縣府（交通科）」分頁。', items: [T.notify, T.chase, T.pubm, T.blk, T.tix, T.tixpub, T.punct, T.disp, T.hrem, T.plan, T.eval] },
 ];
@@ -138,12 +138,15 @@ export function tasksForMonth(role, month) {
 
 /**
  * 依登入角色決定預設分頁。
- * 業者：幸福巴士 1.0／2.0、市區客運；縣府 → 縣府；唯讀單位（監理站／區研中心，沒有應辦事項）→ 總覽。
+ * 業者：幸福巴士 1.0／2.0、市區客運；縣府 → 縣府；公路客運、市民小巴 → 各自分頁；系統管理者 → THI；唯讀單位（監理站／區研中心，沒有應辦事項）→ 總覽。
  */
 export function defaultRoleTab(session, operator) {
   if (session.role === 'county') return 't6';
+  if (session.role === 'admin') return 'thi';
   if (session.role === 'readonly') return 'ov';
   if (operator?.type === 'happybus') return operator.happybusVersion === '2.0' ? 't2' : 't1';
+  if (operator?.type === 'highway') return 't4';
+  if (operator?.type === 'minibus') return 't5';
   if (operator) return 't3';
   return 'ov';
 }
@@ -156,7 +159,7 @@ export function visibleTabs(session, operator) {
 
 /**
  * 分頁內的業者子分頁：業者登入只看自己；縣府、唯讀單位看該單位全部業者。
- * 沒有業者子分頁的單位（公路客運、市民小巴、縣府、THI）回傳空陣列。
+ * 沒有業者子分頁的單位（縣府、THI）回傳空陣列。
  */
 export function roleOperators(role, operators, session) {
   if (!role.ops) return [];

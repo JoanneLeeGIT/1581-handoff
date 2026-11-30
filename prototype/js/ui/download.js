@@ -1,8 +1,9 @@
 // 匯出（FR-011、FR-031）：可選資料月份區間、複選表格；縣府匯出全部業者，業者只能匯出自己的資料（2026-11-27 確認 #13）。
 // 業者別與駕駛員概況用 ExcelJS 套交通部格式空白表（assets/templates/）；路線別照縣府自行彙整的版面直接畫（#12）。
-// 多個檔案時打包成一個 zip（JSZip）。函式庫都從 CDN 載入（版本固定在 index.html）。
+// 同一種表格的多個月份放在同一個 Excel、每個月一張工作表（2026-11-30 確認 #46）；選了多種表格時打包成一個 zip（JSZip）。
+// 匯出已送出（檢核中、待更新、已完成）的月報，申請變更中的不匯出（#45、#13）。函式庫都從 CDN 載入（版本固定在 index.html）。
 import { driverEntries, missingOperators, isExportable } from '../export.js';
-import { TEMPLATES, operatorWorkbook, driverWorkbook, routeWorkbook } from '../exportXlsx.js';
+import { TEMPLATES, operatorWorkbook, driverWorkbook, routeWorkbook, combineWorkbooks } from '../exportXlsx.js';
 import { isDriverMonth, driverRefRocYear } from '../drivers.js';
 import { rocStatPeriod } from '../reportLayout.js';
 import { expectedOperators } from '../operators.js';
@@ -90,13 +91,13 @@ export function openExportDialog() {
     const ks = kinds();
     const wrap = $('#ex-op-wrap');
     if (wrap) wrap.hidden = !ks.includes('route');
-    const n = ks.reduce((a, k) => a + (isJan(k) ? jan.length : ms.length), 0);
+    const n = ks.filter((k) => !isJan(k) || jan.length).length;
     const parts = [`${ms.length} 個月份（${ms[0]}${ms.length > 1 ? ` 至 ${ms.at(-1)}` : ''}）`];
     if (ks.some(isJan)) {
       parts.push(jan.length ? `駕駛員概況取自 ${jan.map((m) => `${m}（${driverRefRocYear(m)} 年底）`).join('、')}` : '區間內沒有 1 月，不會產生駕駛員概況');
     }
-    parts.push(n ? `最多 ${n} 個檔案${n > 1 ? '，打包成一個 zip' : ''}` : '沒有可產生的檔案');
-    parts.push('只匯出「已完成」的月報，申請變更中的月份不匯出');
+    parts.push(n ? `${n} 個 Excel（每個月份一張工作表）${n > 1 ? '，打包成一個 zip' : ''}` : '沒有可產生的檔案');
+    parts.push('匯出已送出的月報（檢核中、待更新、已完成），申請變更中的月份不匯出');
     $('#ex-hint').textContent = `${parts.join('；')}。`;
     $('#ex-go').disabled = !n;
   };
@@ -114,11 +115,16 @@ export function openExportDialog() {
     go.disabled = true;
     $('#ex-result').innerHTML = '';
     try {
+      const ExcelJS = window.ExcelJS;
       const today = getToday();
-      const files = [];
       const missing = [];
       const buffers = {};
       const buf = async (k) => { buffers[k] ??= await templateBuffer(k); return buffers[k]; };
+      // 同一種表格的多個月份放在同一個 Excel，每個月一張工作表（#46）
+      const parts = { operator: [], age: [], seniority: [] };
+      const routeOpName = routeOp ? getOperator(routeOp)?.name : 'ALL';
+      const routeWb = new ExcelJS.Workbook();
+      const routeMonths = [];
       for (const ym of ms) {
         let entries = exportEntries(ym);
         let expected = expectedOperators(getOperators(), ym);
@@ -132,32 +138,48 @@ export function openExportDialog() {
           missing.push(`${ym}：${lack.map((o) => o.name).join('、')}`);
         }
         const roc = rocStatPeriod(ym);
-        const suffix = own ? `_${own.name}` : '';
         for (const k of ks) {
           if (k === 'operator') {
             if (!done) continue;
-            const res = await operatorWorkbook(window.ExcelJS, await buf('operator'), entries, ym, today, expected);
-            files.push({ name: `${roc}_${TEMPLATES.operator.title}${suffix}.xlsx`, wb: res.wb });
+            const res = await operatorWorkbook(ExcelJS, await buf('operator'), entries, ym, today, expected);
+            parts.operator.push({ ym, wb: res.wb, sheets: [{ index: 0, name: roc }, { index: 1, name: `${roc}(續)` }] });
           } else if (k === 'route') {
-            const opName = routeOp ? getOperator(routeOp)?.name : 'ALL';
-            const res = routeWorkbook(window.ExcelJS, entries, ym, { operatorId: routeOp, sheetName: `${roc}_${opName}` });
-            if (!res.count) continue;
-            files.push({ name: `${roc}_花蓮縣市區汽車客運業營運概況(路線別)${routeOp ? `_${opName}` : ''}.xlsx`, wb: res.wb });
+            const res = routeWorkbook(ExcelJS, entries, ym, { operatorId: routeOp, sheetName: `${roc}_${routeOpName}`, wb: routeWb });
+            if (res.count) routeMonths.push(ym);
           } else if (isDriverMonth(ym)) {
             if (!done) continue;
-            const res = await driverWorkbook(window.ExcelJS, await buf(k), driverEntries(entries, ym, expected), k, ym, today);
-            files.push({ name: `${driverRefRocYear(ym)}年底_${TEMPLATES[k].title}${suffix}.xlsx`, wb: res.wb });
+            const res = await driverWorkbook(ExcelJS, await buf(k), driverEntries(entries, ym, expected), k, ym, today);
+            parts[k].push({ ym, wb: res.wb, sheets: [{ index: 0, name: `${driverRefRocYear(ym)}年底` }] });
           }
         }
       }
-      if (!files.length) { toast('選擇的月份沒有已完成的月報可匯出', 'warning'); return; }
+      const span = (list) => {
+        const a = rocStatPeriod(list[0]);
+        const b = rocStatPeriod(list.at(-1));
+        return a === b ? a : `${a}-${b}`;
+      };
+      const suffix = own ? `_${own.name}` : '';
+      const files = [];
+      if (parts.operator.length) {
+        files.push({ name: `${span(parts.operator.map((p) => p.ym))}_${TEMPLATES.operator.title}${suffix}.xlsx`, wb: combineWorkbooks(ExcelJS, parts.operator) });
+      }
+      if (routeMonths.length) {
+        files.push({ name: `${span(routeMonths)}_花蓮縣市區汽車客運業營運概況(路線別)${routeOp ? `_${routeOpName}` : ''}.xlsx`, wb: routeWb });
+      }
+      for (const k of ['age', 'seniority']) {
+        if (!parts[k].length) continue;
+        const years = parts[k].map((p) => driverRefRocYear(p.ym));
+        const y = years.length > 1 ? `${years[0]}-${years.at(-1)}` : years[0];
+        files.push({ name: `${y}年底_${TEMPLATES[k].title}${suffix}.xlsx`, wb: combineWorkbooks(ExcelJS, parts[k]) });
+      }
+      if (!files.length) { toast('選擇的月份沒有已送出的月報可匯出', 'warning'); return; }
       const first = rocStatPeriod(ms[0]);
       const last = rocStatPeriod(ms.at(-1));
       const name = await saveFiles(files, `${first}${first === last ? '' : `-${last}`}_花蓮縣營運概況匯出${own ? `_${own.name}` : ''}.zip`);
       toast(`已匯出 ${name}`);
       if (missing.length) {
         // 應填報但還沒有已完成月報的業者，在業者別與駕駛員概況以 0 列出（#36）
-        $('#ex-result').innerHTML = `<div class="hb-msg hb-msg-warn"><i class="bi bi-bell"></i><div class="hb-msg-body">已匯出。下列業者該月還沒有已完成的月報，在業者別與駕駛員概況中數字以 0 列出：<ul class="mb-0">${missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>`;
+        $('#ex-result').innerHTML = `<div class="hb-msg hb-msg-warn"><i class="bi bi-bell"></i><div class="hb-msg-body">已匯出。下列業者該月還沒有已送出的月報（或申請變更中），在業者別與駕駛員概況中數字以 0 列出：<ul class="mb-0">${missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>`;
       } else el.hide();
     } catch (err) {
       toast(`匯出失敗：${err.message}`, 'danger');

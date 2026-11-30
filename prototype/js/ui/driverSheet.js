@@ -172,16 +172,18 @@ export function recomputeDrivers(root) {
 }
 
 /** 送出前：逐格檢查＋跨表檢查。回傳 { drivers, problems: [{ el, message }] }；沒有駕駛員區塊時 drivers 為 undefined。 */
-export function collectDrivers(root, validateInput) {
+export function collectDrivers(root, validateInput, { draft = false } = {}) {
   const d = readDrivers(root);
   if (!d) return { drivers: undefined, problems: [] };
+  // 草稿：駕駛員概況一格都還沒填時不存，下次打開仍可「帶入去年數字」
+  if (draft && !drvInputs(root).some((el) => !el.readOnly && el.value.trim() !== '')) return { drivers: undefined, problems: [] };
   const problems = [];
-  for (const el of drvInputs(root)) {
+  for (const el of draft ? [] : drvInputs(root)) {
     if (el.readOnly) continue;
     const res = validateInput(el);
     if (!res.ok) problems.push({ el, message: `${el.getAttribute('aria-label')}：${res.error}` });
   }
-  if (!problems.length) {
+  if (!draft && !problems.length) {
     for (const x of checkDrivers(d)) {
       const [, dim, s, kind, i] = x.path.split('.');
       const el = drvInput(root, dim, s, kind === 'avg' ? 'avg' : i);

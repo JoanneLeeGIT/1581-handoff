@@ -5,7 +5,7 @@ import { getOperators, getReport, latestComments } from '../store.js';
 import { latestComment } from '../threads.js';
 import { plainText } from '../richtext.js';
 import { getToday } from '../clock.js';
-import { isActive } from '../operators.js';
+import { isActive, OPERATOR_TYPES } from '../operators.js';
 import { SCHEDULE, windowText } from '../schedule.js';
 import { esc, fmtDate, statusGlyph, micon } from './common.js';
 
@@ -59,7 +59,7 @@ function sortedOperators(session) {
 function noteCell(note, { session, opId, kind }) {
   if (!note) return '<div class="hb-note" role="cell"><span class="hb-note-text is-empty">—</span></div>';
   // 業者與縣府都能在任務留言板回覆；唯讀單位只能檢視
-  const canEdit = session.role !== 'readonly';
+  const canEdit = session.role === 'county' || session.role === 'operator';
   const label = `${canEdit ? '回覆' : '檢視'}${kind === 'operator' ? '業者' : '縣府'}留言`;
   const text = plainText(note.text) || '—';
   const tip = `${note.yearMonth}｜${fmtDate(note.at)}｜${note.author}${note.threadStatus === 'resolved' ? '（已解決）' : ''}\n${text}`;
@@ -97,12 +97,15 @@ export function renderMatrix(root, { session, year, onYear }) {
       // 停駛後的月份不用提送（#36）：沒有資料時顯示「停駛」，不能點
       const st = !report && !isActive(op, ym) ? 'inactive' : getStatus(report, ym, today);
       const dest = st === 'inactive' ? null : routeFor(session, st);
-      const lastFile = plainText(latestComment(report, 'operator')?.text ?? '');
-      return `<button type="button" class="hb-cell st-${st}${dest ? '' : ' is-static'}" role="cell"
+      // 還沒送出、已存草稿（#45）：狀態不變，格子右上角加小點
+      const hasDraft = Boolean(report?.draft) && !report.versions?.length;
+      const lastFile = hasDraft ? '已存草稿（尚未送出）' : plainText(latestComment(report, 'operator')?.text ?? '');
+      return `<button type="button" class="hb-cell st-${st}${dest ? '' : ' is-static'}${hasDraft ? ' has-draft' : ''}" role="cell"
         data-op="${esc(op.id)}" data-ym="${ym}" data-m="${m}" data-st="${st}" data-dest="${dest ?? ''}" data-note="${esc(lastFile)}"
-        aria-label="${esc(op.name)} ${ym} ${STATUS_LABEL(st)}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
+        aria-label="${esc(op.name)} ${ym} ${STATUS_LABEL(st)}${hasDraft ? '（已存草稿）' : ''}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
     }).join('');
-    const sub = op.type === 'happybus' ? `<span class="hb-op-sub">幸福巴士 ${esc(op.happybusVersion)}</span>` : '';
+    const sub = op.type === 'happybus' ? `<span class="hb-op-sub">幸福巴士 ${esc(op.happybusVersion)}</span>`
+      : OPERATOR_TYPES[op.type] && op.type !== 'urban' ? `<span class="hb-op-sub">${esc(OPERATOR_TYPES[op.type].label)}</span>` : '';
     return `<div class="hb-grid hb-row" role="row">
       <div class="hb-op" role="rowheader"><span class="hb-op-name">${esc(op.name)}</span>${sub}</div>
       ${cells}
@@ -187,5 +190,5 @@ function hideCellTip() {
 export function renderLegend(el) {
   const order = ['open', 'completed', 'reviewing', 'needsUpdate', 'overdue', 'notStarted', 'changeRequested'];
   el.innerHTML = `<h3 class="hb-legend-title">狀態說明</h3>
-    <ul class="hb-legend-list">${order.map((s) => `<li>${statusGlyph(s, { legend: true })}<span>${STATUS[s]}</span></li>`).join('')}</ul>`;
+    <ul class="hb-legend-list">${order.map((s) => `<li>${statusGlyph(s, { legend: true })}<span>${STATUS[s]}</span></li>`).join('')}<li><i class="hb-draft-dot" aria-hidden="true"></i><span>已存草稿（未送出）</span></li></ul>`;
 }

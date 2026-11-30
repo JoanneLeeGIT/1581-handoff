@@ -2,13 +2,13 @@
 // 版面結構（表頭、合併儲存格、說明列）定義在 ../reportLayout.js；這裡只負責畫與互動。
 // 樣式用 huabus-theme.css 的「報表式表格」（table.hb-sheet，樣張見 styleguide.html）。
 import { GROUPS, STAT_KEYS, isGroupLocked, getEditableGroups, zeroGroup, visibleGroups } from '../serviceMode.js';
-import { FORMULAS, FORMULA_KEYS, formulaOf, formulaText, computePassengerKm, sumValues, withKmNote } from '../passengerKm.js';
+import { FORMULAS, FORMULA_KEYS, formulaOf, formulaText, computePassengerKm, sumValues, withKmNote, kmSourceOf, kmSettingLabel } from '../passengerKm.js';
 import {
   STAT_COLS, GROUP_TITLE, ATTR_KEYS, ATTR_TITLE, VEHICLE_KEYS, FUEL_KEYS, FUEL_LABEL, fuelOf, vehicleDaysOf, shiftVehicleDays,
   routeHeaderRows, routeGuideRows, vehicleHeaderRows, vehicleGuideRows,
   routeSheetTitle, rocStatPeriod, parseCell, groupTotals, moveTarget,
 } from '../reportLayout.js';
-import { esc, fmtNum, fmtInput, stripThousands } from './common.js';
+import { esc, fmtNum, fmtInput, stripThousands, showModal } from './common.js';
 import { isDriverMonth } from '../drivers.js';
 import { driverSection, driverAnchorLabel, recomputeDrivers, collectDrivers, bindDriverInteractions } from './driverSheet.js';
 
@@ -19,16 +19,19 @@ export const GROUP_LABEL = GROUP_TITLE;
 const KM_SRC = {
   computed: { short: '系統計算' },
   manual: { short: '自行填寫' },
+  unset: { short: '尚未選擇計算方式' },
 };
 
 // 延人公里來源圖示：圓角線條、少筆畫。計算機＝圓角機身＋螢幕一橫＋兩顆按鍵；鉛筆＝圓頭筆身＋筆尖一小點。
 const SVG_CALC = '<svg class="km-ic km-ic-calc" viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="2.5" width="12" height="15" rx="3.5"/><path d="M7.5 6.5h5"/><circle cx="8" cy="11" r=".6"/><circle cx="12" cy="11" r=".6"/><circle cx="8" cy="14" r=".6"/><circle cx="12" cy="14" r=".6"/></svg>';
 const SVG_PEN = '<svg class="km-ic km-ic-pen" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.8 4.2a1.9 1.9 0 0 1 2.7 2.7l-8 8-3.5.8.8-3.5z"/><path d="M11.3 5.7l2.9 2.9"/></svg>';
-/** 兩個圖示疊在一起，切換時用 CSS 做轉場（旋轉＋彈性縮放），見 huabus-theme.css .hb-kmtoggle。 */
-export const KM_ICONS = `${SVG_CALC}${SVG_PEN}`;
+// 還沒選計算方式（新填的月份不預設公式，#40）：問號
+const SVG_ASK = '<svg class="km-ic km-ic-ask" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.6 7.4a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="10" cy="14.6" r=".8"/></svg>';
+/** 圖示疊在一起，切換時用 CSS 做轉場（旋轉＋彈性縮放），見 huabus-theme.css .hb-kmtoggle。 */
+export const KM_ICONS = `${SVG_CALC}${SVG_PEN}${SVG_ASK}`;
 const kmDesc = (src, formula) => `延人公里：${KM_SRC[src].short}${src === 'computed' ? `（${formulaText(formula)}）` : ''}`;
 const kmMini = (src, formula) => `<span class="km-src-icon" data-source="${src}" title="${esc(kmDesc(src, formula))}">${src === 'manual' ? SVG_PEN : SVG_CALC}</span>`;
-const kmTitle = (src, formula) => `${kmDesc(src, formula)}。按一下選擇公式或改成自行填寫`;
+const kmTitle = (src, formula) => (src === 'unset' ? '延人公里：尚未選擇計算方式。按一下選擇公式或自行填寫' : `${kmDesc(src, formula)}。按一下選擇公式或改成自行填寫`);
 
 const statLabel = (k) => (k === 'trips' ? '營業行車次數小計' : k === 'lowFloorTrips' ? '營業行車次數低地板公車或具升降設備公車' : STAT_COLS[k].r4);
 const cellAria = (r, g, k) => `路線 ${r.routeNo} ${GROUP_TITLE[g]} ${statLabel(k)}`;
@@ -92,7 +95,7 @@ function routeHead(groups, mode) {
     const g = /^(\w+)\.passengerKm$/.exec(c.key ?? '')?.[1];
     if (mode !== 'edit' || !g || c.text !== STAT_COLS.passengerKm.r4) return h;
     const label = `${GROUP_TITLE[g]}所有路線的延人公里：一次選擇公式或自行填寫`;
-    return h.replace('</th>', `<button type="button" class="hb-kmtoggle km-all" data-group="${g}" data-source="computed" title="${esc(label)}" aria-label="${esc(label)}" aria-haspopup="menu">${KM_ICONS}</button></th>`);
+    return h.replace('</th>', `<button type="button" class="hb-kmtoggle km-all" data-group="${g}" data-source="all" title="${esc(label)}" aria-label="${esc(label)}" aria-haspopup="menu">${KM_ICONS}</button></th>`);
   }).join('')}</tr>`;
   return `<thead>${row(r3)}${row(r4)}${row(r5)}</thead>`;
 }
@@ -112,12 +115,12 @@ function editStatCell(r, g, k, vals, rowIdx, colIdx) {
   const base = `data-route="${esc(r.routeNo)}" data-group="${g}" data-key="${k}" data-type="${type}" data-row="${rowIdx}" data-col="${colIdx}"`;
   const mode = type === 'int' ? 'numeric' : 'decimal';
   if (k === 'passengerKm') {
-    const src = vals?.passengerKmSource === 'manual' ? 'manual' : 'computed';
-    const formula = formulaOf(vals?.passengerKmFormula);
+    const src = kmSourceOf(vals);
+    const formula = src === 'computed' ? formulaOf(vals?.passengerKmFormula) : '';
     return `<td class="is-op num km-td"${anchorAttr(`routes.${r.routeNo}.${g}.${k}`)}><div class="hb-kmcell">
       <button type="button" class="hb-kmtoggle" data-route="${esc(r.routeNo)}" data-group="${g}" data-source="${src}" data-formula="${formula}" tabindex="-1"
         title="${esc(kmTitle(src, formula))}" aria-label="${esc(kmTitle(src, formula))}" aria-haspopup="menu">${KM_ICONS}</button>
-      <input class="hb-cellinput stat" ${base} inputmode="${mode}" autocomplete="off" aria-label="${esc(cellAria(r, g, k))}" value="${esc(fmtInput(v))}" ${src === 'computed' ? 'readonly tabindex="-1"' : ''}>
+      <input class="hb-cellinput stat" ${base} inputmode="${mode}" autocomplete="off" aria-label="${esc(cellAria(r, g, k))}" value="${esc(src === 'unset' ? '' : fmtInput(v))}" ${src === 'manual' ? '' : 'readonly tabindex="-1"'}>
     </div></td>`;
   }
   return `<td class="is-op num"${anchorAttr(`routes.${r.routeNo}.${g}.${k}`)}><input class="hb-cellinput stat" ${base} inputmode="${mode}" autocomplete="off" aria-label="${esc(cellAria(r, g, k))}" value="${esc(fmtInput(v))}"></td>`;
@@ -128,7 +131,8 @@ function viewStatCell(r, g, k, vals, changed) {
   const diff = changed?.has(path) || (k === 'passengerKm' && (changed?.has(`routes.${r.routeNo}.${g}.passengerKmSource`) || changed?.has(`routes.${r.routeNo}.${g}.passengerKmFormula`)));
   let extra = '';
   if (k === 'passengerKm') {
-    extra = kmMini(vals?.passengerKmSource === 'manual' ? 'manual' : 'computed', vals?.passengerKmFormula);
+    const src = kmSourceOf(vals);
+    extra = src === 'unset' ? '' : kmMini(src, vals?.passengerKmFormula);
   }
   return `<td class="num ${diff ? 'is-diff' : ''}" data-path="${esc(path)}"${anchorAttr(path)} ${diff ? 'title="與前一版不同"' : ''}>${extra}${fmtNum(vals?.[k] ?? 0)}</td>`;
 }
@@ -293,7 +297,7 @@ function kmToggle(root, route, group) {
 
 function setKmSource(btn, src, formula = btn.dataset.formula) {
   btn.dataset.source = src; // 圖示切換與動畫由 CSS 依 data-source 處理
-  btn.dataset.formula = formulaOf(formula);
+  btn.dataset.formula = src === 'computed' ? formulaOf(formula) : '';
   btn.title = kmTitle(src, btn.dataset.formula);
   btn.setAttribute('aria-label', kmTitle(src, btn.dataset.formula));
 }
@@ -304,7 +308,7 @@ function updateKmNote(root, route) {
   if (!note) return;
   const groups = getEditableGroups(route).map((g) => {
     const btn = kmToggle(root, route.routeNo, g);
-    return { title: SHORT_GROUP[g], source: btn?.dataset.source ?? 'manual', formula: btn?.dataset.formula };
+    return { title: SHORT_GROUP[g], source: btn?.dataset.source ?? 'unset', formula: btn?.dataset.formula };
   });
   note.value = withKmNote(note.value, groups);
 }
@@ -317,8 +321,11 @@ function closeKmMenu() {
   kmMenu = null;
 }
 
-/** 在 btn 下方開選單；cur＝{ source, formula }（標題列不標目前選項時傳 null）；onPick({ source, formula })。 */
-function openKmMenu(btn, cur, onPick, heading) {
+/**
+ * 在 btn 下方開選單；cur＝{ source, formula }（標題列不標目前選項時傳 null）；onPick({ source, formula } 或 { same: true })。
+ * same：有上個月的設定時，選單最上面多一項「跟上個月相同設定」（文字為 same）。
+ */
+function openKmMenu(btn, cur, onPick, heading, same) {
   closeKmMenu();
   const item = (source, formula, text) => {
     const on = cur && cur.source === source && (source === 'manual' || cur.formula === formula);
@@ -330,6 +337,7 @@ function openKmMenu(btn, cur, onPick, heading) {
   kmMenu.setAttribute('role', 'menu');
   kmMenu.setAttribute('aria-label', heading);
   kmMenu.innerHTML = `<div class="km-menu-head">${esc(heading)}</div>
+    ${same ? `<button type="button" role="menuitemradio" aria-checked="false" data-same="1" class="km-same">${esc(same)}</button><div class="km-menu-sep" role="separator"></div>` : ''}
     <div class="km-menu-sec">系統計算</div>
     ${item('computed', 'revenue', FORMULAS.revenue.menu)}
     <div class="km-menu-sub">客運人數 × 月底營業里程 × 平均係數</div>
@@ -347,7 +355,7 @@ function openKmMenu(btn, cur, onPick, heading) {
     const b = e.target.closest('[role="menuitemradio"]');
     if (!b) return;
     closeKmMenu();
-    onPick({ source: b.dataset.source, formula: b.dataset.formula || null });
+    onPick(b.dataset.same ? { same: true } : { source: b.dataset.source, formula: b.dataset.formula || null });
     btn.focus();
   });
   kmMenu.addEventListener('keydown', (e) => {
@@ -372,7 +380,14 @@ export function recompute(root, operator) {
       const km = input(root, r.routeNo, g, 'passengerKm');
       if (!km) continue;
       const td = km.closest('td');
-      if (btn?.dataset.source === 'computed') {
+      td?.classList.toggle('is-km-unset', btn?.dataset.source === 'unset');
+      if (btn?.dataset.source === 'unset') {
+        km.value = '';
+        km.readOnly = true;
+        km.tabIndex = -1;
+        km.placeholder = '請選擇';
+        td?.classList.remove('is-sys');
+      } else if (btn?.dataset.source === 'computed') {
         const pax = parseCell('int', input(root, r.routeNo, g, 'passengers').value);
         const rev = parseCell('int', input(root, r.routeNo, g, 'revenue').value);
         const res = computePassengerKm({
@@ -380,6 +395,7 @@ export function recompute(root, operator) {
           passengers: pax.ok ? pax.value : undefined, revenue: rev.ok ? rev.value : undefined,
         });
         km.value = res.ok ? fmtInput(res.value) : '';
+        km.placeholder = '';
         km.readOnly = true;
         km.tabIndex = -1;
         km.classList.remove('is-invalid');
@@ -387,6 +403,7 @@ export function recompute(root, operator) {
         td?.classList.add('is-sys');
       } else {
         km.readOnly = false;
+        km.placeholder = '';
         km.removeAttribute('tabindex');
         td?.classList.remove('is-sys');
       }
@@ -438,12 +455,20 @@ export function validateInput(el) {
   return res;
 }
 
-/** 讀表單＋驗證。成功 {ok:true, fields}；失敗 {ok:false, errors, first, messages, els（與 messages 對應的輸入框）}。 */
-export function collectFields(root, operator) {
+/**
+ * 讀表單＋驗證。成功 {ok:true, fields}；失敗 {ok:false, errors, first, messages, els（與 messages 對應的輸入框）}。
+ * draft：儲存草稿（#45），不檢查、不標紅，沒填或格式不對的格子存成 null。
+ */
+export function collectFields(root, operator, { draft = false } = {}) {
   const messages = [];
   const els = [];
   let first = null;
   const check = (el, label) => {
+    if (draft) {
+      if (!el || stripThousands(el.value).trim() === '') return null;
+      const p = parseCell(el.dataset.type, el.value);
+      return p.ok ? p.value : null;
+    }
     const res = validateInput(el);
     if (!res.ok) { messages.push(`${label}：${res.error}`); els.push(el); first ??= el; }
     return res.value;
@@ -457,8 +482,18 @@ export function collectFields(root, operator) {
       const o = {};
       for (const k of STAT_KEYS) o[k] = check(input(root, r.routeNo, g, k), cellAria(r, g, k));
       const kb = kmToggle(root, r.routeNo, g);
-      o.passengerKmSource = kb?.dataset.source === 'manual' ? 'manual' : 'computed';
-      if (o.passengerKmSource === 'computed') o.passengerKmFormula = formulaOf(kb?.dataset.formula);
+      const src = kb?.dataset.source ?? 'manual';
+      if (src === 'unset') {
+        o.passengerKm = null;
+        if (!draft) {
+          const el = input(root, r.routeNo, g, 'passengerKm');
+          el.closest('td')?.classList.add('is-error');
+          messages.push(`${cellAria(r, g, 'passengerKm')}：請選擇計算方式`); els.push(kb); first ??= kb;
+        }
+      } else {
+        o.passengerKmSource = src;
+        if (src === 'computed') o.passengerKmFormula = formulaOf(kb?.dataset.formula);
+      }
       routes[r.routeNo][g] = o;
     }
     routeNotes[r.routeNo] = root.querySelector(`.route-note[data-route="${CSS.escape(r.routeNo)}"]`)?.value.trim() ?? '';
@@ -473,7 +508,7 @@ export function collectFields(root, operator) {
   root.querySelectorAll('input.charter').forEach((el) => {
     charter[el.dataset.key] = check(el, el.getAttribute('aria-label'));
   });
-  const { drivers, problems } = collectDrivers(root, validateInput);
+  const { drivers, problems } = collectDrivers(root, validateInput, { draft });
   for (const x of problems) { messages.push(x.message); els.push(x.el); first ??= x.el; }
   const out = { routes, routeNotes, vehicleDays, fuel, charter };
   if (drivers) out.drivers = drivers;
@@ -536,8 +571,9 @@ export function importShiftDetail(root, operator) {
 /** 填報進度：必填格（不含系統計算的延人公里；駕駛員概況只算有人數的平均值）已填幾格、有幾格錯誤。 */
 export function fillProgress(root) {
   const cells = [...root.querySelectorAll('input.stat, input.drv[data-band="avg"]')].filter((el) => !el.readOnly);
+  const unset = root.querySelectorAll('.hb-kmtoggle[data-source="unset"]:not(.km-all)').length;
   return {
-    total: cells.length,
+    total: cells.length + unset,
     filled: cells.filter((el) => el.value.trim() !== '').length,
     errors: root.querySelectorAll('td.is-error').length,
   };
@@ -562,8 +598,66 @@ function moveHorizontal(el, key) {
   return true;
 }
 
-/** 填報表格的互動：延人公里切換、逐格驗證、方向鍵／Enter 移動。 */
-export function bindSheetInteractions(root, operator, onChange) {
+/**
+ * 套用延人公里設定。pick＝{ source, formula }（每格都套同一個）或 { same: true }（每格照 prevKm 上個月的設定，沒有的不動）。
+ * only：'unset' 只改還沒選的格子；group：只改某一組。回傳改了幾格。
+ */
+export function applyKm(root, operator, pick, { prevKm = {}, group, only } = {}) {
+  let n = 0;
+  for (const r of operator.routes) {
+    let touched = false;
+    for (const g of getEditableGroups(r)) {
+      if (group && g !== group) continue;
+      const b = kmToggle(root, r.routeNo, g);
+      if (!b || (only === 'unset' && b.dataset.source !== 'unset')) continue;
+      const s = pick.same ? prevKm[r.routeNo]?.[g] : pick;
+      if (!s) continue;
+      setKmSource(b, s.source, s.formula ?? b.dataset.formula);
+      touched = true;
+      n += 1;
+    }
+    if (touched) updateKmNote(root, r);
+  }
+  recompute(root, operator);
+  return n;
+}
+
+const hasPrev = (prevKm, route, group) => Boolean(prevKm?.[route]?.[group]);
+
+/**
+ * 開填報頁時，還有沒選延人公里計算方式的格子就跳出選項（2026-11-30 確認 #40）：
+ * 可選「跟上個月相同設定」（上個月有設定時）、四種公式或自行填寫，套用到還沒選的格子；也可以稍後在每格的圖示逐條選。
+ */
+export function promptKmChoice(root, operator, { prevKm = {}, prevLabel = '上個月', onDone } = {}) {
+  const unset = [...root.querySelectorAll('.hb-kmtoggle[data-source="unset"]:not(.km-all)')];
+  if (!unset.length) return null;
+  const sameN = unset.filter((b) => hasPrev(prevKm, b.dataset.route, b.dataset.group)).length;
+  const opt = (value, text, sub, checked) => `<label class="km-choice"><input type="radio" name="km-choice" value="${value}"${checked ? ' checked' : ''}>
+    <span><b>${esc(text)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>`;
+  const body = `<p class="mb-2">本月有 <strong>${unset.length}</strong> 格延人公里還沒選計算方式。請選一種套用到這些格子，之後仍可按每格左邊的圖示逐條修改。</p>
+    <div class="km-choices" role="radiogroup" aria-label="延人公里計算方式">
+      ${sameN ? opt('same', `跟${prevLabel}相同設定`, `${sameN} 格照${prevLabel}的選擇${sameN < unset.length ? `；另外 ${unset.length - sameN} 格${prevLabel}沒有設定，仍要自己選` : ''}`, true) : ''}
+      ${FORMULA_KEYS.map((k) => opt(k, FORMULAS[k].label, FORMULAS[k].note ?? '', false)).join('')}
+      ${opt('manual', '自行填寫', '自己填入延人公里', false)}
+    </div>`;
+  const el = showModal({
+    title: '選擇延人公里計算方式',
+    body,
+    footer: '<button class="btn btn-outline-secondary" data-bs-dismiss="modal">稍後逐格選擇</button><button class="btn btn-primary" id="km-choice-go">套用</button>',
+  });
+  el.querySelector('#km-choice-go').onclick = () => {
+    const v = el.querySelector('input[name="km-choice"]:checked')?.value;
+    if (!v) { el.querySelector('.km-choices').classList.add('is-invalid'); return; }
+    const pick = v === 'same' ? { same: true } : v === 'manual' ? { source: 'manual' } : { source: 'computed', formula: v };
+    const n = applyKm(root, operator, pick, { prevKm, only: 'unset' });
+    el.hide();
+    onDone?.(n, v);
+  };
+  return el;
+}
+
+/** 填報表格的互動：延人公里切換、逐格驗證、方向鍵／Enter 移動。prevKm：上個月的延人公里設定（kmSettingsOf）。 */
+export function bindSheetInteractions(root, operator, onChange, { prevKm = {}, prevLabel = '上個月' } = {}) {
   bindDriverInteractions(root, onChange);
   root.addEventListener('click', (e) => {
     const btn = e.target.closest('.hb-kmtoggle');
@@ -572,26 +666,23 @@ export function bindSheetInteractions(root, operator, onChange) {
     const g = btn.dataset.group;
     if (btn.classList.contains('km-all')) {
       // 標題列：整組路線一次套用
-      openKmMenu(btn, null, ({ source, formula }) => {
-        for (const r of operator.routes) {
-          const b = kmToggle(root, r.routeNo, g);
-          if (!b) continue;
-          setKmSource(b, source, formula ?? b.dataset.formula);
-          updateKmNote(root, r);
-        }
-        recompute(root, operator);
+      const any = operator.routes.some((r) => hasPrev(prevKm, r.routeNo, g));
+      openKmMenu(btn, null, (pick) => {
+        applyKm(root, operator, pick, { prevKm, group: g });
         onChange?.();
-      }, `${GROUP_TITLE[g]}：所有路線一次套用`);
+      }, `${GROUP_TITLE[g]}：所有路線一次套用`, any ? `跟${prevLabel}相同設定（每條路線照${prevLabel}）` : null);
       return;
     }
     const route = operator.routes.find((r) => r.routeNo === btn.dataset.route);
-    openKmMenu(btn, { source: btn.dataset.source, formula: btn.dataset.formula }, ({ source, formula }) => {
-      setKmSource(btn, source, formula ?? btn.dataset.formula);
+    const prev = prevKm?.[btn.dataset.route]?.[g];
+    openKmMenu(btn, { source: btn.dataset.source, formula: btn.dataset.formula }, (pick) => {
+      const s = pick.same ? prev : pick;
+      setKmSource(btn, s.source, s.formula ?? btn.dataset.formula);
       if (route) updateKmNote(root, route);
       recompute(root, operator);
-      if (source === 'manual') focusCell(input(root, btn.dataset.route, g, 'passengerKm'));
+      if (s.source === 'manual') focusCell(input(root, btn.dataset.route, g, 'passengerKm'));
       onChange?.();
-    }, `路線 ${btn.dataset.route} 延人公里`);
+    }, `路線 ${btn.dataset.route} 延人公里`, prev ? `跟${prevLabel}相同（${kmSettingLabel(prev)}）` : null);
   });
   // 千分位：離開格子時加上（唯讀格與總計列也有），進入格子時拿掉，打字時不會跳動
   root.addEventListener('focusin', (e) => {

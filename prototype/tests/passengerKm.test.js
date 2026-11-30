@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computePassengerKm, FORMULAS, DEFAULT_FORMULA, SOURCES, sumValues, formulaText, withKmNote, stripKmNote } from '../js/passengerKm.js';
+import { computePassengerKm, FORMULAS, DEFAULT_FORMULA, SOURCES, sumValues, formulaText, withKmNote, stripKmNote, kmSourceOf, kmSettingsOf, kmSettingLabel } from '../js/passengerKm.js';
 
 test('四種推估公式：客運收入 ÷ 2.5、客運人數 × 月底營業里程 × 0.5／0.75／1', () => {
   assert.deepEqual(Object.keys(FORMULAS), ['revenue', 'coef05', 'coef075', 'coef1']);
@@ -47,4 +47,27 @@ test('備註自動帶入公式說明，改公式時取代、業者自己寫的�
 
 test('sumValues 取到小數兩位', () => {
   assert.equal(sumValues([0.1, 0.2]), 0.3);
+});
+
+test('新填的格子沒有預設公式（unset）；舊資料只有數字時視為系統計算（#40）', () => {
+  assert.equal(kmSourceOf(undefined), 'unset');
+  assert.equal(kmSourceOf({ passengerKm: null }), 'unset');
+  assert.equal(kmSourceOf({ passengerKm: 12 }), 'computed');
+  assert.equal(kmSourceOf({ passengerKm: 12, passengerKmSource: 'manual' }), 'manual');
+  assert.equal(kmSourceOf({ passengerKmSource: 'computed', passengerKmFormula: 'coef1' }), 'computed');
+});
+
+test('跟上個月相同設定：取出各路線各組的來源與公式（#40）', () => {
+  const fields = { routes: {
+    A1: { fixed: { passengerKm: 10, passengerKmSource: 'computed', passengerKmFormula: 'coef05' }, reserved: { passengerKm: 3, passengerKmSource: 'manual' } },
+    A2: { fixed: { passengerKm: 8 } },
+    A3: { fixed: { passengerKm: null } },
+  } };
+  assert.deepEqual(kmSettingsOf(fields), {
+    A1: { fixed: { source: 'computed', formula: 'coef05' }, reserved: { source: 'manual', formula: null } },
+    A2: { fixed: { source: 'computed', formula: DEFAULT_FORMULA } },
+  });
+  assert.deepEqual(kmSettingsOf(undefined), {});
+  assert.equal(kmSettingLabel({ source: 'manual' }), '自行填寫');
+  assert.equal(kmSettingLabel({ source: 'computed', formula: 'revenue' }), FORMULAS.revenue.menu);
 });

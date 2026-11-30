@@ -444,3 +444,25 @@ table.hb-sheet thead th .km-all { position: relative; display: inline-flex; vert
 .tk-cm-head span { color: var(--hb-muted2); font-size: 13px; }
 .tk-cm p { margin: 4px 0 0; white-space: pre-line; }
 .tk-compose { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+
+/* 延人公里：還沒選計算方式（新填的月份不預設公式，2026-11-30 確認 #40） */
+.hb-kmtoggle .km-ic-ask { opacity: 0; transform: scale(.4); }
+.hb-kmtoggle[data-source="unset"] { background: #fff6db; color: #9a6b00; }
+.hb-kmtoggle[data-source="unset"]:hover { box-shadow: 0 0 0 3px rgba(154, 107, 0, .16); }
+.hb-kmtoggle[data-source="unset"] .km-ic-calc { opacity: 0; transform: rotate(90deg) scale(.4); }
+.hb-kmtoggle[data-source="unset"] .km-ic-ask { opacity: 1; transform: none; }
+table.hb-sheet td.is-km-unset input::placeholder { color: #9a6b00; font-size: 12px; }
+.km-menu .km-same { font-weight: 700; }
+.km-choices { display: grid; gap: 6px; }
+.km-choices.is-invalid { outline: 2px solid var(--hb-danger, #b3261e); outline-offset: 4px; border-radius: 6px; }
+.km-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--hb-box-border); border-radius: 8px; cursor: pointer; }
+.km-choice:hover { background: var(--hb-info-bg); }
+.km-choice:has(input:checked) { border-color: var(--hb-info); background: var(--hb-info-bg); }
+.km-choice input { margin-top: 4px; }
+.km-choice b { display: block; font-weight: 500; }
+.km-choice small { display: block; color: var(--hb-muted2); }
+
+/* 月報總覽：已存草稿、還沒送出（#45） */
+.hb-cell.has-draft { position: relative; }
+.hb-cell.has-draft::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hb-info, #3f74cd); }
+.hb-draft-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 6px; border-radius: 50%; background: var(--hb-info, #3f74cd); }

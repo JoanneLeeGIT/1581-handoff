@@ -92,12 +92,13 @@ test('匯出資料列：全縣總計、男、女，接著每家業者三列', ()
   assert.equal(rows[8].at(-1), 0); // 乙公所沒有女性駕駛
 });
 
-test('駕駛員概況只匯出已完成月報的正式版本', () => {
+test('駕駛員概況只匯出已送出月報（檢核中、待更新、已完成）的現行版本', () => {
   const v = (no, drivers) => ({ versionNo: no, fields: { drivers } });
   const entries = [
     { operator: { name: '甲' }, report: { yearMonth: '2027-01', reviewState: 'completed', currentVersion: 1, versions: [v(1, sample())] } },
-    { operator: { name: '乙' }, report: { yearMonth: '2027-01', reviewState: 'reviewing', currentVersion: 1, versions: [v(1, sample())] } },
+    { operator: { name: '乙' }, report: { yearMonth: '2027-01', reviewState: 'changeRequested', currentVersion: 1, versions: [v(1, sample())] } },
+    { operator: { name: '丁' }, report: { yearMonth: '2027-01', reviewState: 'reviewing', currentVersion: 1, versions: [v(1, sample())] } },
     { operator: { name: '丙' }, report: { yearMonth: '2027-01', reviewState: 'completed', currentVersion: 1, versions: [{ versionNo: 1, fields: {} }] } },
   ];
-  assert.deepEqual(driverEntries(entries, '2027-01').map((e) => e.operator.name), ['甲']);
+  assert.deepEqual(driverEntries(entries, '2027-01').map((e) => e.operator.name), ['甲', '丁']);
 });

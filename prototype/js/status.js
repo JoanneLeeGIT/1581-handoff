@@ -60,3 +60,12 @@ export function applyAction(report, action, role, ctx = {}) {
   }
   return { ok: true, report: { ...(report ?? {}), reviewState: t.to } };
 }
+
+/**
+ * 可以存草稿嗎（2026-11-30 確認 #45）：還沒送出過、狀態是開放填報或逾期未繳。送出過一次後就不能再存草稿。
+ * 草稿不改變狀態（report.draft，不是一個版本）。
+ */
+export function canSaveDraft(report, yearMonth, today) {
+  if (report?.versions?.length) return false;
+  return ['open', 'overdue'].includes(getStatus(report, yearMonth, today));
+}

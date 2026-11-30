@@ -2,7 +2,7 @@
 // and wires them together. Every storage access is wrapped in try/catch (page still works from memory).
 
 import { getToday } from './clock.js';
-import { applyAction } from './status.js';
+import { applyAction, canSaveDraft } from './status.js';
 import { addVersion } from './versions.js';
 import { can } from './permissions.js';
 import { createThread, replyThread, setThreadStatus, toggleReaction, resolveAll, openThreads, latestComment, migrateNotes } from './threads.js';
@@ -68,6 +68,18 @@ export async function initStore() {
           }
         } catch { /* 補不到就維持原樣 */ }
       }
+      // 公路客運、市民小巴示範業者（2026-11-30 新增，#47）：舊的瀏覽器資料沒有時，連同月報、票證從示範資料補上
+      if (state.operators && !state.operators.some((o) => o.type === 'highway' || o.type === 'minibus')) {
+        try {
+          const seed = await loadSeed();
+          const add = seed.operators.filter((o) => (o.type === 'highway' || o.type === 'minibus') && !state.operators.some((x) => x.id === o.id));
+          const ids = new Set(add.map((o) => o.id));
+          state.operators.push(...add);
+          state.reports.push(...seed.reports.filter((r) => ids.has(r.operatorId)));
+          state.ticketUploads.push(...(seed.ticketUploads ?? []).filter((u) => ids.has(u.operatorId)));
+          for (const [k, v] of Object.entries(seed.ticketReviews ?? {})) if (ids.has(k.split('|')[0])) state.ticketReviews[k] ??= v;
+        } catch { /* 補不到就維持原樣 */ }
+      }
       persist();
       return state;
     }
@@ -97,6 +109,7 @@ export function getSession() {
   try {
     const v = localStorage.getItem(SESSION_KEY);
     if (v === 'readonly') return { role: 'readonly' };
+    if (v === 'admin') return { role: 'admin' };
     if (v?.startsWith('operator:')) {
       const operatorId = v.slice(9);
       if (state?.operators.some((o) => o.id === operatorId)) return { role: 'operator', operatorId };
@@ -108,6 +121,9 @@ export function getSession() {
 export function setSession(value) {
   try { localStorage.setItem(SESSION_KEY, value); } catch { /* ignore */ }
 }
+
+/** 原型的系統管理者（THI，票證檢核）。 */
+export const ADMIN_USER = 'THI 系統管理者';
 
 /** 原型的縣府使用者（導覽列底部與版本「儲存者」共用）。 */
 export const COUNTY_USER = 'LinLin';
@@ -138,6 +154,7 @@ export function myMentionName(session) {
 export function userName(session) {
   if (session.role === 'operator') return getOperator(session.operatorId)?.name ?? '';
   if (session.role === 'county') return `${COUNTY_USER}（縣府）`;
+  if (session.role === 'admin') return ADMIN_USER;
   return '唯讀單位';
 }
 
@@ -200,11 +217,24 @@ export function submitReport(operatorId, yearMonth, fields, message, session) {
     savedBy: userName(session),
     savedByRole: 'operator',
   });
+  if (next.draft) { next = { ...next }; delete next.draft; } // 送出後草稿就不需要了
   if (message?.trim()) {
     const t = createThread(next, { text: message, author: op.name, role: 'operator', versionNo: next.currentVersion, now: nowISO(),
       ctx: { operatorId, ownOperatorId: session.operatorId }, names: mentionPeople(operatorId).map((x) => x.name) });
     if (t.ok) next = t.report;
   }
+  return { ok: true, report: saveReport(operatorId, yearMonth, next) };
+}
+
+/**
+ * 業者儲存草稿（2026-11-30 確認 #45）：第一次送出前可以先存，不用填完；狀態維持開放填報／逾期未繳（不算送出）。
+ * 送出過一次後就沒有草稿，之後的修改都要填完才能送出。草稿只有一份，再存會蓋掉。
+ */
+export function saveDraft(operatorId, yearMonth, fields, session) {
+  if (!can(session.role, 'submit', { operatorId, ownOperatorId: session.operatorId })) return { ok: false, error: 'not allowed' };
+  const cur = getReport(operatorId, yearMonth) ?? emptyReport(operatorId, yearMonth);
+  if (!canSaveDraft(cur, yearMonth, getToday())) return { ok: false, error: '已送出過的月份不能存草稿' };
+  const next = { ...cur, draft: { fields, savedAt: nowISO(), savedBy: userName(session) } };
   return { ok: true, report: saveReport(operatorId, yearMonth, next) };
 }
 
@@ -343,7 +373,7 @@ export function ticketAction(operatorId, month, action, message, session) {
 
 /** 票證留言：業者（自己的）與縣府都可以留言。 */
 export function addTicketComment(operatorId, month, text, session) {
-  if (!can(session.role, 'comment', { operatorId, ownOperatorId: session.operatorId })) return { ok: false, error: 'not allowed' };
+  if (!can(session.role, 'commentTicket', { operatorId, ownOperatorId: session.operatorId })) return { ok: false, error: 'not allowed' };
   if (!text?.trim()) return { ok: false, error: '請輸入留言' };
   const review = getTicketReview(operatorId, month) ?? { reviewState: null, comments: [] };
   saveTicketReview(operatorId, month, { ...review, comments: [...review.comments, { kind: 'comment', at: nowISO(), author: userName(session), role: session.role, text: text.trim() }] });

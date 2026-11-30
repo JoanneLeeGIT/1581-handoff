@@ -54,13 +54,13 @@ const rep = (op, ym, state, fields) => ({
 const entries = [
   rep(opA, '2026-10', 'completed', fieldsA),
   rep(opB, '2026-10', 'completed', fieldsB),
-  rep(opC, '2026-10', 'reviewing', fieldsA), // must be excluded
+  rep(opC, '2026-10', 'changeRequested', fieldsA), // must be excluded（申請變更中不匯出）
   rep(opA, '2026-09', 'completed', fieldsA), // other month, must be excluded
 ];
 
 const col = (sheet, name) => { const i = sheet.header.indexOf(name); assert.ok(i >= 0, `column ${name}`); return i; };
 
-test('operator sheet: only completed reports of the month, total row first', () => {
+test('operator sheet: only exportable reports of the month, total row first', () => {
   const { sheet1 } = buildOperatorSheets(entries, '2026-10');
   assert.equal(sheet1.name, '2522-02-01-2');
   assert.equal(sheet1.rows.length, 3); // total + 2 operators
@@ -169,8 +169,8 @@ test('route sheet can be limited to one operator', () => {
   assert.deepEqual(s.rows.slice(0, 2).map(r => r[col(s, '路線編號')]), ['B1', 'B2']);
 });
 
-test('nothing is exported when no report is completed', () => {
-  const none = [rep(opA, '2026-10', 'reviewing', fieldsA)];
+test('nothing is exported when no report has been submitted', () => {
+  const none = [{ operator: opA, report: { operatorId: 'a', yearMonth: '2026-10', reviewState: 'none', currentVersion: 0, versions: [], draft: { fields: fieldsA } } }];
   assert.equal(buildOperatorSheets(none, '2026-10').sheet1.rows.length, 1);
   assert.equal(buildRouteSheet(none, '2026-10').rows.length, 1);
 });
@@ -202,6 +202,19 @@ test('路線別：照縣府彙整格式，不列業者欄、依路線編號排�
   const mixed = { ...opA, routes: [{ ...opA.routes[1], routeNo: '10' }, { ...opA.routes[0], routeNo: '9A' }] };
   const s2 = buildRouteSheet([rep(mixed, '2026-10', 'completed', { routes: {} })], '2026-10');
   assert.deepEqual(s2.rows.slice(0, 2).map((r) => r[1]), ['9A', '10']);
+});
+
+test('檢核中、待更新的月報也匯出（現行版本），申請變更中、只有草稿的不匯出（#45）', () => {
+  for (const st of ['reviewing', 'needsUpdate', 'completed']) assert.equal(isExportable({ yearMonth: '2026-10', reviewState: st }, '2026-10'), true, st);
+  for (const st of ['none', 'changeRequested']) assert.equal(isExportable({ yearMonth: '2026-10', reviewState: st }, '2026-10'), false, st);
+  const list = [rep(opA, '2026-10', 'reviewing', fieldsA), rep(opB, '2026-10', 'needsUpdate', fieldsB)];
+  assert.deepEqual(buildOperatorSheets(list, '2026-10').sheet1.rows.slice(1).map((r) => r[0]), ['甲客運', '乙公所']);
+});
+
+test('路線別先放市區客運、再放幸福巴士，同類別依路線編號（#48）', () => {
+  const urban2 = { ...opA, id: 'u2', routes: [{ ...opA.routes[0], routeNo: 'B0' }] };
+  const s = buildRouteSheet([rep(opB, '2026-10', 'completed', fieldsB), rep(opA, '2026-10', 'completed', fieldsA), rep(urban2, '2026-10', 'completed', { routes: {} })], '2026-10');
+  assert.deepEqual(s.rows.slice(0, -1).map((r) => r[1]), ['A1', 'A2', 'B0', 'B1', 'B2']);
 });
 
 test('停駛業者：停駛後的月份不在應填報名單（#36）', () => {

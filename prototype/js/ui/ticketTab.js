@@ -167,7 +167,7 @@ function reviewBox(st) {
 function commentsBox(review, canComment) {
   const items = (review?.comments ?? []).map((c) => c.kind === 'event'
     ? `<li class="tk-ev"><i class="bi bi-dot"></i><span>${esc(c.text)}</span><span class="tk-ev-meta">${esc(c.author)}｜${fmtDate(c.at)}</span></li>`
-    : `<li class="tk-cm ${c.role === 'county' ? 'is-county' : ''}"><div class="tk-cm-head"><strong>${esc(c.author)}</strong><span>${fmtDate(c.at)}</span></div><p>${esc(c.text)}</p></li>`).join('');
+    : `<li class="tk-cm ${c.role !== 'operator' ? 'is-county' : ''}"><div class="tk-cm-head"><strong>${esc(c.author)}</strong><span>${fmtDate(c.at)}</span></div><p>${esc(c.text)}</p></li>`).join('');
   return `<div class="rpt-block">
     <h3 class="hb-subtitle">留言與處理紀錄</h3>
     ${items ? `<ul class="tk-log">${items}</ul>` : '<div class="hb-empty">還沒有留言。</div>'}
@@ -208,7 +208,7 @@ export function renderTicketPage(root, { operator, month, session }) {
   const isChange = st === 'completed' || st === 'changeRequested';
   const official = officialUpload(list);
   const canDelete = can(session.role, 'deleteTicketFile');
-  const canComment = can(session.role, 'comment', own);
+  const canComment = can(session.role, 'commentTicket', own);
 
   const notice = {
     notStarted: [`上傳期間為 ${w.from.replaceAll('-', '/')}–${w.to.slice(8)} 日。`, 'info'],

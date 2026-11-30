@@ -67,6 +67,9 @@ test('幸福巴士 1.0、市區公車每月確認班次明細（連到報表產�
 test('預設分頁依登入角色', () => {
   assert.equal(defaultRoleTab({ role: 'county' }), 't6');
   assert.equal(defaultRoleTab({ role: 'readonly' }), 'ov');
+  assert.equal(defaultRoleTab({ role: 'admin' }), 'thi');
+  assert.equal(defaultRoleTab({ role: 'operator' }, { type: 'highway' }), 't4');
+  assert.equal(defaultRoleTab({ role: 'operator' }, { type: 'minibus' }), 't5');
   assert.equal(defaultRoleTab({ role: 'operator' }, { type: 'happybus', happybusVersion: '1.0' }), 't1');
   assert.equal(defaultRoleTab({ role: 'operator' }, { type: 'happybus', happybusVersion: '2.0' }), 't2');
   assert.equal(defaultRoleTab({ role: 'operator' }, { type: 'urban' }), 't3');
@@ -89,12 +92,14 @@ test('每個項目的頁面代碼都存在', () => {
   for (const r of ROLES) for (const it of r.items) for (const p of it.p) assert.ok(PAGES[p], `${r.name}／${it.t}：${p}`);
 });
 
-test('業者子分頁：市區公車、幸福巴士 1.0／2.0 依正式業者名稱分開；其他單位沒有子分頁', () => {
+test('業者子分頁：市區公車、幸福巴士 1.0／2.0、公路客運、市民小巴依業者分開；縣府、THI 沒有子分頁', () => {
   assert.deepEqual(opNames('t3').sort(), ['太魯閣客運', '統聯客運', '華聯客運', '興東客運'].sort());
   assert.equal(opNames('t1').length, 7); // 依縣府路線表，含吉安鄉公所
   assert.ok(opNames('t1').every((n) => n.endsWith('公所')));
   assert.deepEqual(opNames('t2').sort(), ['羅山社區發展協會', '花蓮縣卓溪鄉卓清社區發展協會', '花蓮縣萬榮鄉馬遠社區發展協會'].sort());
-  for (const id of ['t4', 't5', 't6', 'thi']) assert.deepEqual(opNames(id), []);
+  assert.deepEqual(opNames('t4'), ['示範公路客運']);
+  assert.deepEqual(opNames('t5'), ['示範市民小巴']);
+  for (const id of ['t6', 'thi']) assert.deepEqual(opNames(id), []);
 });
 
 test('業者登入只看到自己的子分頁', () => {
