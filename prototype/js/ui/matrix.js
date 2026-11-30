@@ -5,6 +5,7 @@ import { getOperators, getReport, latestComments } from '../store.js';
 import { latestComment } from '../threads.js';
 import { plainText } from '../richtext.js';
 import { getToday } from '../clock.js';
+import { isActive } from '../operators.js';
 import { SCHEDULE, windowText } from '../schedule.js';
 import { esc, fmtDate, statusGlyph, micon } from './common.js';
 
@@ -44,6 +45,8 @@ function monthsFrom(year) {
 }
 
 const sortState = { key: null, dir: 1 };
+/** 月份格狀態名稱；inactive＝停駛（不在月報狀態裡，只用於總覽）。 */
+const STATUS_LABEL = (st) => (st === 'inactive' ? '停駛，不需填報' : STATUS[st]);
 
 function sortedOperators(session) {
   const rows = visibleOperators(session).map((op) => ({ op, notes: latestComments(op.id) }));
@@ -91,12 +94,13 @@ export function renderMatrix(root, { session, year, onYear }) {
   const body = rows.map(({ op, notes }) => {
     const cells = months.map(({ ym, m }) => {
       const report = getReport(op.id, ym);
-      const st = getStatus(report, ym, today);
-      const dest = routeFor(session, st);
+      // 停駛後的月份不用提送（#36）：沒有資料時顯示「停駛」，不能點
+      const st = !report && !isActive(op, ym) ? 'inactive' : getStatus(report, ym, today);
+      const dest = st === 'inactive' ? null : routeFor(session, st);
       const lastFile = plainText(latestComment(report, 'operator')?.text ?? '');
       return `<button type="button" class="hb-cell st-${st}${dest ? '' : ' is-static'}" role="cell"
         data-op="${esc(op.id)}" data-ym="${ym}" data-m="${m}" data-st="${st}" data-dest="${dest ?? ''}" data-note="${esc(lastFile)}"
-        aria-label="${esc(op.name)} ${ym} ${STATUS[st]}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
+        aria-label="${esc(op.name)} ${ym} ${STATUS_LABEL(st)}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
     }).join('');
     const sub = op.type === 'happybus' ? `<span class="hb-op-sub">幸福巴士 ${esc(op.happybusVersion)}</span>` : '';
     return `<div class="hb-grid hb-row" role="row">
@@ -158,7 +162,7 @@ function showCellTip(cell, session) {
   const hint = document.getElementById('hb-hint');
   if (!tip) return;
   const st = cell.dataset.st;
-  const label = session.role === 'operator' && st === 'reviewing' ? '處理中' : STATUS[st];
+  const label = session.role === 'operator' && st === 'reviewing' ? '處理中' : STATUS_LABEL(st);
   tip.innerHTML = `<div class="hb-bubble">${[`${cell.dataset.m}月`, label, cell.dataset.note].filter(Boolean).map(esc).join('<br>')}</div><span class="hb-ear"></span>`;
   tip.hidden = false;
   const r = cell.getBoundingClientRect();

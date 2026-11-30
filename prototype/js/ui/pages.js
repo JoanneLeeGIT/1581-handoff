@@ -53,7 +53,8 @@ export async function initIndexPage() {
     // 業者也要上傳票證資料，所以所有角色都有分頁（幸福巴士業者看到「暫不需提供」）；按鈕放在分頁列右側
     const actions = document.getElementById('actions-tab');
     const help = `<button type="button" class="hb-btn" id="act-help"><span class="hb-ic-msg"><img src="${A}ic-message.svg" width="16.9551" height="17" alt=""></span>${tab === 'ticket' ? '上傳說明' : '填報說明'}</button>`;
-    const exportBtn = tab === 'monthly' && can(session.role, 'export')
+    const canExport = can(session.role, 'export') || (session.role === 'operator' && can('operator', 'exportOwn', { operatorId: session.operatorId, ownOperatorId: session.operatorId }));
+    const exportBtn = tab === 'monthly' && canExport
       ? `<button type="button" class="hb-btn" id="act-export"><img src="${A}ic-download.svg" width="24" height="24" alt="">匯出</button>` : '';
     actions.innerHTML = help + exportBtn;
     actions.querySelector('#act-help').onclick = tab === 'ticket' ? () => showTicketHelp(showModal) : showUploadHelp;
@@ -126,7 +127,7 @@ export async function initTasksPage() {
       const ops = roleOperators(ROLES.find((r) => r.id === tab), getOperators(), getSession());
       if (!ops.some((o) => o.id === op)) op = ops[0]?.id ?? null;
       renderTaskRole(body, {
-        roleId: tab, year, month: m, currentMonth, ops, opId: op,
+        roleId: tab, year, month: m, ops, opId: op,
         onMonth: (v) => { month = v; render(); },
         onOp: (v) => { op = v; render(); setHash(); },
       });

@@ -3,6 +3,16 @@ import { STATUS } from '../status.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** 輸入格的數字加千分位（空白、非數字原樣保留）：1234.5 → 「1,234.5」。 */
+export function fmtInput(v) {
+  if (v === undefined || v === null || v === '') return '';
+  const n = Number(String(v).replace(/,/g, ''));
+  if (!Number.isFinite(n)) return String(v);
+  return n.toLocaleString('en-US', { maximumFractionDigits: 10 });
+}
+/** 去掉千分位逗號。 */
+export const stripThousands = (s) => String(s ?? '').replace(/,/g, '');
+
 export const qs = (name) => new URLSearchParams(location.search).get(name);
 
 const ASSET = 'assets/figma/';
@@ -11,6 +21,7 @@ const ASSET = 'assets/figma/';
 export function statusGlyph(status, { legend = false } = {}) {
   switch (status) {
     case 'notStarted': return '<span class="hb-ic-st hb-ic-empty" aria-hidden="true"></span>';
+    case 'inactive': return '<span class="hb-ic-st hb-ic-inactive" aria-hidden="true">停駛</span>';
     case 'open': return `<span class="hb-ic-st hb-ic-open" aria-hidden="true"><img src="${ASSET}st-open.svg" width="22.0011" height="22" alt=""></span>`;
     case 'changeRequested': return '<span class="hb-ic-st hb-ic-change" aria-hidden="true"><i class="bi bi-arrow-repeat"></i></span>';
     default: {

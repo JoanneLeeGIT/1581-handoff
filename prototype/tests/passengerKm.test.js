@@ -1,47 +1,50 @@
-import test from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computePassengerKm, FORMULA, SOURCES, sumValues } from '../js/passengerKm.js';
+import { computePassengerKm, FORMULAS, DEFAULT_FORMULA, SOURCES, sumValues, formulaText, withKmNote, stripKmNote } from '../js/passengerKm.js';
 
-test('formula constants live in one place', () => {
-  assert.equal(FORMULA.coefficient, 0.35);
-  assert.equal(FORMULA.label, '客運人數 × 月底營業里程 × 0.35');
-  assert.equal(FORMULA.confirmed, false);
+test('四種推估公式：客運收入 ÷ 2.5、客運人數 × 月底營業里程 × 0.5／0.75／1', () => {
+  assert.deepEqual(Object.keys(FORMULAS), ['revenue', 'coef05', 'coef075', 'coef1']);
+  assert.equal(DEFAULT_FORMULA, 'coef075');
+  assert.deepEqual(computePassengerKm({ source: 'computed', formula: 'revenue', revenue: 1000 }), { ok: true, value: 400 });
+  assert.deepEqual(computePassengerKm({ source: 'computed', formula: 'coef05', passengers: 100, monthEndMileage: 20 }), { ok: true, value: 1000 });
+  assert.deepEqual(computePassengerKm({ source: 'computed', formula: 'coef075', passengers: 100, monthEndMileage: 20 }), { ok: true, value: 1500 });
+  assert.deepEqual(computePassengerKm({ source: 'computed', formula: 'coef1', passengers: 100, monthEndMileage: 20 }), { ok: true, value: 2000 });
 });
 
-test('computed: 1,000 passengers x 20 km x 0.35 = 7,000', () => {
-  const r = computePassengerKm({ source: 'computed', passengers: 1000, monthEndMileage: 20 });
-  assert.equal(r.ok, true);
-  assert.equal(r.value, 7000);
+test('沒指定或不認得的公式用預設（× 0.75）；結果取到小數兩位', () => {
+  assert.equal(computePassengerKm({ source: 'computed', passengers: 3, monthEndMileage: 18.35 }).value, 41.29);
+  assert.equal(computePassengerKm({ source: 'computed', formula: 'x', passengers: 3, monthEndMileage: 18.35 }).value, 41.29);
 });
 
-test('computed result is rounded to two decimals', () => {
-  const r = computePassengerKm({ source: 'computed', passengers: 3, monthEndMileage: 18.35 });
-  assert.equal(r.value, 19.27);
-});
-
-test('manual: operator value is returned untouched', () => {
+test('自行填寫：直接用業者填的數字', () => {
   const r = computePassengerKm({ source: 'manual', passengers: 1000, monthEndMileage: 20, manualValue: 123.4 });
-  assert.equal(r.ok, true);
-  assert.equal(r.value, 123.4);
+  assert.deepEqual(r, { ok: true, value: 123.4 });
 });
 
-test('computed with missing or negative passengers is an error', () => {
-  assert.equal(computePassengerKm({ source: 'computed', monthEndMileage: 20 }).ok, false);
-  assert.equal(computePassengerKm({ source: 'computed', passengers: -1, monthEndMileage: 20 }).ok, false);
-  assert.equal(computePassengerKm({ source: 'computed', passengers: 5 }).ok, false);
-});
-
-test('manual with a missing or negative value is an error', () => {
+test('缺資料或負數時不計算', () => {
+  assert.equal(computePassengerKm({ source: 'computed', formula: 'coef1', monthEndMileage: 20 }).ok, false);
+  assert.equal(computePassengerKm({ source: 'computed', formula: 'coef1', passengers: -1, monthEndMileage: 20 }).ok, false);
+  assert.equal(computePassengerKm({ source: 'computed', formula: 'coef1', passengers: 5 }).ok, false);
+  assert.equal(computePassengerKm({ source: 'computed', formula: 'revenue' }).ok, false);
   assert.equal(computePassengerKm({ source: 'manual' }).ok, false);
   assert.equal(computePassengerKm({ source: 'manual', manualValue: -2 }).ok, false);
-});
-
-test('source must be manual or computed', () => {
-  assert.deepEqual([...SOURCES], ['manual', 'computed']);
+  assert.deepEqual(SOURCES, ['manual', 'computed']);
   assert.equal(computePassengerKm({ source: 'auto', passengers: 1, monthEndMileage: 1 }).ok, false);
 });
 
-test('totals are the sum of the route values', () => {
-  assert.equal(sumValues([1.5, 2.25, 3]), 6.75);
-  assert.equal(sumValues([]), 0);
+test('備註自動帶入公式說明，改公式時取代、業者自己寫的文字保留', () => {
+  const one = [{ title: '固定班次', source: 'computed', formula: 'coef05' }];
+  assert.equal(formulaText('coef05'), '客運人數 × 月底營業里程 × 0.5（短程村里巡迴）');
+  const n1 = withKmNote('暫時行駛至太魯閣', one);
+  assert.equal(n1, '暫時行駛至太魯閣 【延人公里】客運人數 × 月底營業里程 × 0.5（短程村里巡迴）');
+  const n2 = withKmNote(n1, [{ title: '固定班次', source: 'computed', formula: 'revenue' }]);
+  assert.equal(n2, '暫時行駛至太魯閣 【延人公里】客運收入 ÷ 2.5');
+  assert.equal(withKmNote(n2, [{ title: '固定班次', source: 'manual' }]), '暫時行駛至太魯閣');
+  const both = withKmNote('', [{ title: '固定班次', source: 'computed', formula: 'coef1' }, { title: '預約班次', source: 'manual' }]);
+  assert.equal(both, '【延人公里】固定班次：客運人數 × 月底營業里程 × 1（點到點預約專車）');
+  assert.equal(stripKmNote(both), '');
+});
+
+test('sumValues 取到小數兩位', () => {
+  assert.equal(sumValues([0.1, 0.2]), 0.3);
 });

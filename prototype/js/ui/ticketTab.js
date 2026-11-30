@@ -1,14 +1,15 @@
 // 票證資料：總覽（業者 × 月）與單月內頁（上傳檔案、上傳紀錄、資料筆數）。
-// 票證資料不是線上填報，業者每月上傳一次上個月的檔案；可重新上傳，最新一筆為準。幸福巴士暫不納入。
+// 票證資料不是線上填報，業者每月上傳一次上個月的檔案；上傳後由系統管理者檢核（#16），已完成後再上傳＝申請變更。幸福巴士暫不納入。
 import {
   TICKET_STATUS, TICKET_DEADLINE_DAY, needsTicket, monthLabel, dueMonth, dueWindow, publishMonth,
   uploadsFor, getTicketStatus, isLate, canUploadNow, countDataRows,
   TICKET_FILE_ACCEPT, isTicketFile, uploadFiles, mergeFiles,
+  TICKET_ACTIONS, officialUpload, TICP_FIELDS, checkTicpHeader, readXmlRecords,
 } from '../ticket.js';
-import { getTicketUploads, addTicketUpload } from '../store.js';
+import { getTicketUploads, addTicketUpload, getTicketReview, ticketAction, addTicketComment, deleteTicketFile } from '../store.js';
 import { can } from '../permissions.js';
 import { getToday } from '../clock.js';
-import { esc, fmtDate, statusGlyph, msg, backLink, toast } from './common.js';
+import { esc, fmtDate, statusGlyph, msg, backLink, toast, showModal } from './common.js';
 import { visibleOperators } from './matrix.js';
 import { SCHEDULE, windowText } from '../schedule.js';
 
@@ -53,8 +54,8 @@ export function renderTicketMatrix(root, { session, year, onYear }) {
   const body = ticketOperators(session).map((op) => {
     const cells = months.map(({ ym }) => {
       const list = uploadsFor(all, op.id, ym);
-      const st = getTicketStatus(list, ym, today);
-      const last = list[0];
+      const st = getTicketStatus(list, ym, today, getTicketReview(op.id, ym));
+      const last = officialUpload(list) ?? list[0];
       const open = list.length || canUploadNow(ym, today);
       const late = last && isLate(list.at(-1), ym);
       const label = `${op.name} ${monthLabel(ym)}票證資料｜${TICKET_STATUS[st]}${last ? `，${num(last.rows)} 筆${late ? '（逾期上傳）' : ''}` : ''}｜${dueText(ym)} 截止｜${pubText(ym)}上架`;
@@ -103,31 +104,87 @@ export function renderTicketMatrix(root, { session, year, onYear }) {
 export function renderTicketLegend(el, session) {
   if (session && session.role === 'operator' && !ticketOperators(session).length) { el.innerHTML = ''; return; }
   el.innerHTML = `<h3 class="hb-legend-title">狀態說明</h3>
-    <ul class="hb-legend-list">${['open', 'completed', 'overdue', 'notStarted'].map((s) => `<li>${statusGlyph(s, { legend: true })}<span>${TICKET_STATUS[s]}</span></li>`).join('')}</ul>`;
+    <ul class="hb-legend-list">${['open', 'completed', 'reviewing', 'needsUpdate', 'overdue', 'notStarted', 'changeRequested'].map((s) => `<li>${statusGlyph(s, { legend: true })}<span>${TICKET_STATUS[s]}</span></li>`).join('')}</ul>`;
 }
 
 export function showTicketHelp(showModal) {
   showModal({
     title: '票證資料上傳說明',
     body: `<ul>
-      <li>票證資料<strong>不需線上填報</strong>，每月上傳一次檔案（CSV 或 Excel，可一次上傳多個檔案）。只需上傳票證資料，準點率由系統廠商另行計算。</li>
+      <li>票證資料<strong>不需線上填報</strong>，每月上傳一次檔案（CSV、Excel 或 XML，可一次上傳多個檔案）。只需上傳票證資料，準點率由系統廠商另行計算。</li>
+      <li>上傳後由<strong>系統管理者檢核</strong>（檢核中 → 已完成，或標為待更新請業者重新上傳）；已完成的月份再上傳會成為<strong>申請變更</strong>，需寫變更原因，同意前仍以原本的資料為準。</li>
+      <li>上傳紀錄會顯示每個檔案是否符合 TICP 格式欄位。檔案只有系統管理者可以刪除，業者只能新增上傳。</li>
       <li>每月 <strong>1–15 日</strong>上傳上個月的資料（例：10 月資料於 11/1–11/15 上傳）。</li>
       <li>資料<strong>每季上架一次</strong>，於 2、5、8、11 月底上架上一季資料（第 1 季 → 5 月底、第 2 季 → 8 月底、第 3 季 → 11 月底、第 4 季 → 隔年 2 月底）。</li>
       <li>幸福巴士暫不需提供票證資料。</li>
       <li>15 日前未上傳，<strong>16 日起顯示「逾期未繳」</strong>，仍可補傳。</li>
-      <li>只接受 CSV、Excel（.xlsx、.xls），圖片、PDF 等其他格式不收。系統會讀取每個檔案計算資料筆數（第一列視為表頭）；同一次選的多個檔案算一次上傳。上傳後可再上傳更新，以最新一次為準，舊紀錄保留。</li></ul>`,
+      <li>只接受 CSV、Excel（.xlsx、.xls）、XML，圖片、PDF 等其他格式不收。系統會讀取每個檔案計算資料筆數（第一列視為表頭；XML 每筆資料一個元素）；同一次選的多個檔案算一次上傳，舊紀錄保留。</li></ul>`,
   });
 }
 
 // ---------- 單月內頁 ----------
 
-/** 讀檔計算資料筆數：CSV／Excel 用 SheetJS 讀第一個工作表。 */
-async function readRows(file) {
+/**
+ * 讀檔：CSV／Excel 用 SheetJS 讀第一個工作表，XML 用 DOMParser（根元素底下每個子元素一筆）。
+ * 回傳 { rows, ticp }：rows＝資料筆數（第一列為表頭），ticp＝表頭是否符合 TICP 欄位（#18）。
+ */
+async function readTicketFile(file) {
+  if (/\.xml$/i.test(file.name)) {
+    const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
+    const { rows, header } = readXmlRecords(doc);
+    return { rows, ticp: checkTicpHeader(header) };
+  }
   if (!window.XLSX) throw new Error('Excel 函式庫未載入（需要連線到網際網路）');
-  const buf = await file.arrayBuffer();
-  const wb = window.XLSX.read(buf, { type: 'array', codepage: 65001 });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  return countDataRows(window.XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false }));
+  const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array', codepage: 65001 });
+  const aoa = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false });
+  const header = aoa.find((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== '')) ?? [];
+  return { rows: countDataRows(aoa), ticp: checkTicpHeader(header) };
+}
+
+const ticpCell = (t) => (!t ? '<span class="is-empty">未檢查</span>'
+  : t.ok ? '<span class="tk-ticp is-ok"><i class="bi bi-check-circle"></i>符合</span>'
+    : `<span class="tk-ticp is-bad" title="${esc(`缺少欄位：${t.missing.join('、')}`)}"><i class="bi bi-x-circle"></i>缺少 ${esc(t.missing.join('、'))}</span>`);
+
+const CHANGE_TAG = {
+  pending: '<span class="hb-tag hb-tag-warn tk-tag">申請變更中</span>',
+  approved: '<span class="hb-tag tk-tag">變更已同意</span>',
+  rejected: '<span class="hb-tag tk-tag tk-tag-muted">變更已駁回</span>',
+};
+
+/** 系統管理者（原型為縣府帳號）的檢核區：依狀態顯示可做的動作，待更新、退回要寫留言。 */
+function reviewBox(st) {
+  const acts = Object.entries(TICKET_ACTIONS).filter(([, a]) => a.from.includes(st));
+  if (!acts.length) return '';
+  return `<div class="hb-box tk-review">
+    <h3 class="hb-subtitle">檢核${st === 'changeRequested' ? '變更申請' : ''}</h3>
+    <label class="hb-label" for="tk-review-msg">給業者的留言（標為待更新、退回時必填）</label>
+    <textarea class="hb-textarea" id="tk-review-msg" rows="2" placeholder="例如：檔案少了上車站欄位，請依 TICP 格式重新匯出。"></textarea>
+    <div id="tk-review-err"></div>
+    <div class="rpt-actions">${acts.map(([k, a]) => `<button type="button" class="hb-btn${a.to === 'completed' && k !== 'reject' ? '' : ' hb-btn-white'}" data-act="${k}">${esc(a.label)}</button>`).join('')}</div>
+  </div>`;
+}
+
+function commentsBox(review, canComment) {
+  const items = (review?.comments ?? []).map((c) => c.kind === 'event'
+    ? `<li class="tk-ev"><i class="bi bi-dot"></i><span>${esc(c.text)}</span><span class="tk-ev-meta">${esc(c.author)}｜${fmtDate(c.at)}</span></li>`
+    : `<li class="tk-cm ${c.role === 'county' ? 'is-county' : ''}"><div class="tk-cm-head"><strong>${esc(c.author)}</strong><span>${fmtDate(c.at)}</span></div><p>${esc(c.text)}</p></li>`).join('');
+  return `<div class="rpt-block">
+    <h3 class="hb-subtitle">留言與處理紀錄</h3>
+    ${items ? `<ul class="tk-log">${items}</ul>` : '<div class="hb-empty">還沒有留言。</div>'}
+    ${canComment ? `<div class="tk-compose"><label class="hb-label" for="tk-cm">留言</label>
+      <textarea class="hb-textarea" id="tk-cm" rows="2" placeholder="例如說明檔案內容、詢問檢核結果"></textarea>
+      <div class="rpt-actions"><button type="button" class="hb-btn hb-btn-white" id="tk-cm-go"><i class="bi bi-send"></i>送出留言</button></div></div>` : ''}
+  </div>`;
+}
+
+/** 刪除前確認（不用瀏覽器內建的 confirm）。 */
+function confirmDelete(fileName, onYes) {
+  const el = showModal({
+    title: '刪除檔案',
+    body: `<p>確定要刪除「${esc(fileName)}」嗎？刪除後無法復原，業者需重新上傳。</p>`,
+    footer: '<button class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-danger" id="tk-del-yes"><i class="bi bi-trash"></i> 刪除</button>',
+  });
+  el.querySelector('#tk-del-yes').onclick = () => { el.hide(); onYes(); };
 }
 
 export function renderTicketPage(root, { operator, month, session }) {
@@ -141,50 +198,66 @@ export function renderTicketPage(root, { operator, month, session }) {
     root.innerHTML = `<section class="hb-card rpt-page">${back}<div class="rpt-gap"></div>${msg(NOT_REQUIRED, 'info')}</section>`;
     return;
   }
+  const rerender = () => renderTicketPage(root, { operator, month, session });
   const today = getToday();
   const list = uploadsFor(getTicketUploads(), operator.id, month);
-  const st = getTicketStatus(list, month, today);
+  const review = getTicketReview(operator.id, month);
+  const st = getTicketStatus(list, month, today, review);
   const w = dueWindow(month);
   const canUpload = can(session.role, 'uploadTicket', own) && canUploadNow(month, today);
-  const latest = list[0];
+  const isChange = st === 'completed' || st === 'changeRequested';
+  const official = officialUpload(list);
+  const canDelete = can(session.role, 'deleteTicketFile');
+  const canComment = can(session.role, 'comment', own);
 
   const notice = {
-    notStarted: `上傳期間為 ${w.from.replaceAll('-', '/')}–${w.to.slice(8)} 日。`,
-    open: `上傳期間至 ${w.to.replaceAll('-', '/')}，16 日起顯示逾期。`,
-    overdue: `已超過 ${w.to.replaceAll('-', '/')} 的期限，仍可補傳。`,
-    completed: `已上傳 ${list.length} 次，以最新一次為準。${list.length && isLate(list.at(-1), month) ? '首次上傳晚於期限（逾期上傳）。' : ''}`,
+    notStarted: [`上傳期間為 ${w.from.replaceAll('-', '/')}–${w.to.slice(8)} 日。`, 'info'],
+    open: [`上傳期間至 ${w.to.replaceAll('-', '/')}，16 日起顯示逾期。`, 'info'],
+    overdue: [`已超過 ${w.to.replaceAll('-', '/')} 的期限，仍可補傳。`, 'danger'],
+    reviewing: ['已上傳，等待系統管理者檢核。', 'info'],
+    needsUpdate: ['系統管理者標為待更新，請依下方留言修正後重新上傳。', 'warn'],
+    completed: [`已檢核完成，以 ${official ? fmtDate(official.uploadedAt) : '最新一次'} 上傳的資料為準。${list.length && isLate(list.at(-1), month) ? '首次上傳晚於期限（逾期上傳）。' : ''}`, 'success'],
+    changeRequested: [`業者申請變更（重新上傳），系統管理者同意前仍以 ${official ? fmtDate(official.uploadedAt) : '原本'} 上傳的資料為準。`, 'warn'],
   }[st];
 
   const summary = `<div class="tk-summary">
-      <div><span>資料筆數（最新）</span><strong>${latest ? `${num(latest.rows)} 筆` : '—'}</strong></div>
-      <div><span>最新上傳</span><strong>${latest ? fmtDate(latest.uploadedAt) : '—'}</strong></div>
+      <div><span>資料筆數（正式）</span><strong>${official ? `${num(official.rows)} 筆` : '—'}</strong></div>
+      <div><span>最新上傳</span><strong>${list[0] ? fmtDate(list[0].uploadedAt) : '—'}</strong></div>
       <div><span>上傳次數</span><strong>${list.length}</strong></div>
       <div><span>上傳期限</span><strong>${w.to.replaceAll('-', '/')}</strong></div>
       <div><span>預計上架</span><strong>${pubText(month)}</strong></div>
     </div>`;
 
   const uploader = canUpload ? `<div class="hb-box tk-upload">
-      <h3 class="hb-subtitle">${list.length ? '重新上傳（更新資料）' : '上傳檔案'}</h3>
+      <h3 class="hb-subtitle">${isChange ? '申請變更（重新上傳）' : list.length ? '重新上傳（更新資料）' : '上傳檔案'}</h3>
+      ${isChange ? msg('此月份已檢核完成。重新上傳會送出變更申請，系統管理者同意前仍以原本的資料為準。', 'warn') : ''}
       <div class="tk-drop" id="tk-drop" tabindex="0" role="button" aria-label="選擇票證資料檔案，可複選">
         <i class="bi bi-cloud-arrow-up"></i>
         <span>拖曳檔案到這裡，或<u>選擇檔案</u></span>
-        <span class="tk-drop-hint">可複選；只接受 CSV、Excel（.csv、.xlsx、.xls），不接受圖片、PDF 等其他格式</span>
+        <span class="tk-drop-hint">可複選；只接受 CSV、Excel、XML（.csv、.xlsx、.xls、.xml），不接受圖片、PDF 等其他格式</span>
         <input type="file" id="tk-file" accept="${TICKET_FILE_ACCEPT}" multiple hidden>
       </div>
       <ul class="tk-picked" id="tk-picked" aria-live="polite"></ul>
+      ${isChange ? '<div><label class="hb-label" for="tk-reason">變更原因（必填）</label><textarea class="hb-textarea" id="tk-reason" rows="2" placeholder="例如補上漏傳的 10/12–10/14 資料"></textarea></div>' : ''}
       <div><label class="hb-label" for="tk-note">備註（選填）</label><input class="hb-input" id="tk-note" placeholder="例如補上漏傳的日期"></div>
       <div id="tk-err"></div>
-      <div class="rpt-actions"><button type="button" class="hb-btn" id="tk-go" disabled><i class="bi bi-upload"></i>上傳</button></div>
+      <div class="rpt-actions"><button type="button" class="hb-btn" id="tk-go" disabled><i class="bi bi-upload"></i>${isChange ? '送出變更申請' : '上傳'}</button></div>
     </div>` : '';
 
-  const rows = list.map((u, i) => `<tr>
-      <td>${fmtDate(u.uploadedAt)}${i === 0 ? ' <span class="hb-tag tk-tag">最新</span>' : ''}${isLate(u, month) ? ' <span class="hb-tag hb-tag-warn tk-tag">逾期</span>' : ''}</td>
-      <td class="tk-file">${uploadFiles(u).map((f) => `<div><i class="bi bi-file-earmark-spreadsheet"></i>${esc(f.fileName)}${uploadFiles(u).length > 1 ? `<span class="tk-file-sub">${fmtSize(f.size)}｜${num(f.rows)} 筆</span>` : ''}</div>`).join('')}</td>
+  const rows = list.map((u) => {
+    const files = uploadFiles(u);
+    const tags = `${u === official ? ' <span class="hb-tag tk-tag">正式資料</span>' : ''}${CHANGE_TAG[u.change] ?? ''}${isLate(u, month) ? ' <span class="hb-tag hb-tag-warn tk-tag">逾期</span>' : ''}`;
+    return `<tr>
+      <td>${fmtDate(u.uploadedAt)}${tags}</td>
+      <td class="tk-file">${files.map((f) => `<div class="tk-file-row"><i class="bi bi-file-earmark-spreadsheet"></i>${esc(f.fileName)}${files.length > 1 ? `<span class="tk-file-sub">${fmtSize(f.size)}｜${num(f.rows)} 筆</span>` : ''}
+        ${canDelete ? `<button type="button" class="tk-del" data-at="${esc(u.uploadedAt)}" data-file="${esc(f.fileName)}" aria-label="刪除 ${esc(f.fileName)}" title="刪除檔案"><i class="bi bi-trash"></i></button>` : ''}</div>`).join('')}</td>
+      <td class="tk-ticpcol">${files.map((f) => `<div>${ticpCell(f.ticp ?? u.ticp)}</div>`).join('')}</td>
       <td class="tk-num">${fmtSize(u.size)}</td>
       <td class="tk-num">${num(u.rows)}</td>
       <td>${esc(u.uploadedBy)}</td>
-      <td>${esc(u.note) || '<span class="is-empty">—</span>'}</td>
-    </tr>`).join('');
+      <td>${esc([u.reason ? `變更原因：${u.reason}` : '', u.note].filter(Boolean).join('；')) || '<span class="is-empty">—</span>'}</td>
+    </tr>`;
+  }).join('');
 
   root.innerHTML = `
     <section class="hb-card rpt-page">
@@ -194,18 +267,45 @@ export function renderTicketPage(root, { operator, month, session }) {
         ${ticketBadge(st)}
         <span class="hb-tag"><i class="bi bi-calendar3"></i>${dueText(month)} 截止</span>
       </div>
-      <div class="rpt-notice">${msg(notice, st === 'overdue' ? 'danger' : st === 'completed' ? 'success' : 'info')}</div>
+      <div class="rpt-notice">${msg(notice[0], notice[1])}</div>
       ${summary}
+      ${can(session.role, 'reviewTicket') && list.length ? reviewBox(st) : ''}
       ${uploader}
       <div class="rpt-block">
         <h3 class="hb-subtitle">檔案上傳紀錄</h3>
         ${list.length ? `<div class="tk-tablewrap"><table class="tk-table">
-          <thead><tr><th>上傳時間</th><th>檔案名稱</th><th class="tk-num">檔案大小（合計）</th><th class="tk-num">資料筆數（合計）</th><th>上傳者</th><th>備註</th></tr></thead>
+          <thead><tr><th>上傳時間</th><th>檔案名稱</th><th>TICP 格式</th><th class="tk-num">檔案大小（合計）</th><th class="tk-num">資料筆數（合計）</th><th>上傳者</th><th>備註</th></tr></thead>
           <tbody>${rows}</tbody></table></div>
-          <p class="tk-foot">原型只記錄檔名、大小與筆數，不保存檔案內容。</p>`
+          <p class="tk-foot">TICP 格式：上傳時依檔案第一列（XML 為第一筆資料的欄位）比對 TICP 必要欄位（${esc(TICP_FIELDS.join('、'))}，欄位暫定）。${canDelete ? '系統管理者可刪除檔案；業者不能刪除，只能新增上傳。' : '檔案只有系統管理者可以刪除。'}原型只記錄檔名、大小與筆數，不保存檔案內容。</p>`
         : '<div class="hb-empty">尚未上傳任何檔案。</div>'}
       </div>
+      ${commentsBox(review, canComment)}
     </section>`;
+
+  // 檢核
+  root.querySelectorAll('.tk-review [data-act]').forEach((b) => {
+    b.onclick = () => {
+      const res = ticketAction(operator.id, month, b.dataset.act, root.querySelector('#tk-review-msg').value, session);
+      if (!res.ok) { root.querySelector('#tk-review-err').innerHTML = msg(esc(res.error), 'danger'); return; }
+      toast(`已${TICKET_ACTIONS[b.dataset.act].label}`);
+      rerender();
+    };
+  });
+  // 刪除檔案
+  root.querySelectorAll('.tk-del').forEach((b) => {
+    b.onclick = () => confirmDelete(b.dataset.file, () => {
+      const res = deleteTicketFile(operator.id, month, b.dataset.at, b.dataset.file, session);
+      if (!res.ok) { toast(`刪除失敗：${res.error}`, 'danger'); return; }
+      toast(`已刪除 ${b.dataset.file}`);
+      rerender();
+    });
+  });
+  // 留言
+  root.querySelector('#tk-cm-go')?.addEventListener('click', () => {
+    const res = addTicketComment(operator.id, month, root.querySelector('#tk-cm').value, session);
+    if (!res.ok) { toast(res.error, 'warning'); return; }
+    rerender();
+  });
 
   if (!canUpload) return;
   const input = root.querySelector('#tk-file');
@@ -213,7 +313,7 @@ export function renderTicketPage(root, { operator, month, session }) {
   const go = root.querySelector('#tk-go');
   const err = root.querySelector('#tk-err');
   const pickedEl = root.querySelector('#tk-picked');
-  let picked = []; // { fileName, size, rows | null, error }
+  let picked = []; // { fileName, size, rows | null, ticp, error }
   const ok = () => picked.filter((f) => f.rows);
 
   const draw = () => {
@@ -221,11 +321,12 @@ export function renderTicketPage(root, { operator, month, session }) {
         <i class="bi bi-file-earmark-spreadsheet"></i>
         <span class="tk-picked-name">${esc(f.fileName)}</span>
         <span class="tk-picked-meta">${fmtSize(f.size)}｜${f.error ? esc(f.error) : f.rows == null ? '讀取中…' : `${num(f.rows)} 筆`}</span>
+        ${f.rows ? ticpCell(f.ticp) : ''}
         <button type="button" class="tk-picked-x" data-i="${i}" aria-label="移除 ${esc(f.fileName)}"><i class="bi bi-x-lg"></i></button>
       </li>`).join('');
     const good = ok();
     go.disabled = !good.length || picked.some((f) => f.rows == null && !f.error);
-    go.innerHTML = `<i class="bi bi-upload"></i>上傳${good.length ? `（${good.length} 個檔案，共 ${num(mergeFiles(good).rows)} 筆）` : ''}`;
+    go.innerHTML = `<i class="bi bi-upload"></i>${isChange ? '送出變更申請' : '上傳'}${good.length ? `（${good.length} 個檔案，共 ${num(mergeFiles(good).rows)} 筆）` : ''}`;
     pickedEl.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { picked.splice(Number(b.dataset.i), 1); draw(); }; });
   };
 
@@ -233,18 +334,18 @@ export function renderTicketPage(root, { operator, month, session }) {
     err.innerHTML = '';
     const files = [...(fileList ?? [])];
     const bad = files.filter((f) => !isTicketFile(f.name));
-    if (bad.length) err.innerHTML = msg(`以下檔案不是 CSV 或 Excel，已略過：${bad.map((f) => esc(f.name)).join('、')}`, 'danger');
+    if (bad.length) err.innerHTML = msg(`以下檔案不是 CSV、Excel 或 XML，已略過：${bad.map((f) => esc(f.name)).join('、')}`, 'danger');
     const add = files.filter((f) => isTicketFile(f.name));
     // 同檔名再選一次＝換成新的
     picked = picked.filter((p) => !add.some((f) => f.name === p.fileName));
-    const entries = add.map((f) => ({ fileName: f.name, size: f.size, rows: null, error: '', file: f }));
+    const entries = add.map((f) => ({ fileName: f.name, size: f.size, rows: null, ticp: null, error: '', file: f }));
     picked.push(...entries);
     draw();
     await Promise.all(entries.map(async (e) => {
       try {
-        const rows = await readRows(e.file);
-        if (!rows) e.error = '沒有資料（第一列視為表頭）';
-        else e.rows = rows;
+        const r = await readTicketFile(e.file);
+        if (!r.rows) e.error = '沒有資料（第一列視為表頭）';
+        else Object.assign(e, r);
       } catch (x) { e.error = `無法讀取：${x.message}`; }
       draw();
     }));
@@ -258,10 +359,11 @@ export function renderTicketPage(root, { operator, month, session }) {
   go.onclick = () => {
     const good = ok();
     if (!good.length) return;
-    const files = good.map(({ fileName, size, rows }) => ({ fileName, size, rows }));
-    const res = addTicketUpload(operator.id, month, { files, note: root.querySelector('#tk-note').value }, session);
-    if (!res.ok) { err.innerHTML = msg(`上傳失敗：${esc(res.error)}`, 'danger'); return; }
-    toast(`已上傳 ${files.length} 個檔案（共 ${num(res.upload.rows)} 筆）`);
-    renderTicketPage(root, { operator, month, session });
+    const files = good.map(({ fileName, size, rows, ticp }) => ({ fileName, size, rows, ticp }));
+    const reason = root.querySelector('#tk-reason')?.value;
+    const res = addTicketUpload(operator.id, month, { files, note: root.querySelector('#tk-note').value, reason }, session);
+    if (!res.ok) { err.innerHTML = msg(`上傳失敗：${esc(res.error)}`, 'danger'); root.querySelector('#tk-reason')?.focus(); return; }
+    toast(`${isChange ? '已送出變更申請' : '已上傳'}：${files.length} 個檔案（共 ${num(res.upload.rows)} 筆）`);
+    rerender();
   };
 }

@@ -5,7 +5,7 @@
 // 畫面（js/ui/fields.js）只負責把這裡的結構畫成 <table>。
 
 import { GROUPS, STAT_KEYS, isGroupLocked } from './serviceMode.js';
-import { FORMULA, sumValues } from './passengerKm.js';
+import { sumValues } from './passengerKm.js';
 
 // ---------- 欄位定義 ----------
 
@@ -68,16 +68,16 @@ export function routeHeaderRows(groups = GROUPS) {
  */
 export function routeGuideRows(groups = GROUPS) {
   const who = {
-    avgSeats: '業者填寫，或由班次明細計算',
+    avgSeats: '業者填寫，或由班次明細計算：各班次車輛座位數加總 ÷ 總班次數',
     trips: '同左', lowFloorTrips: '同左',
     emptyTrips: '同左（僅幸福巴士可由明細計算）',
     operatingKm: '業者填寫，或由班次明細計算',
     passengers: '同左（僅幸福巴士可由明細計算）',
-    passengerKm: `業者填寫，或系統計算${FORMULA.confirmed ? '' : '（公式待縣府確認）'}`,
+    passengerKm: '業者填寫，或選公式由系統計算（客運收入 ÷ 2.5，或客運人數 × 月底營業里程 × 平均係數）',
     revenue: '業者填寫', eTicketPassengers: '同左', eTicketRevenue: '同左',
   };
   const fmt = {
-    avgSeats: '必填，整數（取大）', trips: '必填，整數', lowFloorTrips: '同左', emptyTrips: '同左',
+    avgSeats: '必填，無條件捨去至整數', trips: '必填，整數', lowFloorTrips: '同左', emptyTrips: '同左',
     operatingKm: '必填，可有小數', passengers: '必填，整數', passengerKm: '必填，可有小數',
     revenue: '必填，整數', eTicketPassengers: '同左', eTicketRevenue: '同左',
   };
@@ -139,7 +139,7 @@ export function vehicleHeaderRows() {
 export function vehicleGuideRows() {
   return [
     [{ text: '誰填', kind: 'sys' }, { text: '系統帶入', colspan: 6, kind: 'sys' }, { text: '業者填寫，或從班次明細帶入', kind: 'op' }, { text: '業者填寫', colspan: 3, kind: 'op' }, { text: '業者填寫', colspan: 3, kind: 'op' }],
-    [{ text: '格式', kind: 'sys' }, { text: '—', colspan: 6, kind: 'sys' }, { text: '必填，整數', kind: 'op' }, { text: '必填，可有小數', colspan: 3, kind: 'op' }, { text: '選填，整數', colspan: 3, kind: 'op' }],
+    [{ text: '格式', kind: 'sys' }, { text: '—', colspan: 6, kind: 'sys' }, { text: '必填，整數', kind: 'op' }, { text: '必填，可有小數', colspan: 3, kind: 'op' }, { text: '必填，整數（沒有包車填 0）', colspan: 3, kind: 'op' }],
   ];
 }
 

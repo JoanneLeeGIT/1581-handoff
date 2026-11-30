@@ -1,7 +1,8 @@
-// Pure export aggregation (no DOM). FR-011, FR-023. Only completed reports of the chosen month are exported.
-// entries = [{ operator, report }]; operator carries routes/vehicles, report carries versions.
+// Pure export aggregation (no DOM). FR-011, FR-023. Only completed reports of the chosen month are exported;
+// 申請變更中的月份不匯出（2026-11-27 確認 #13）。
+// entries = [{ operator, report }]; operator carries routes/vehicles, report carries versions (report may be null).
 
-import { GROUPS, STAT_KEYS, normalizeRouteStats } from './serviceMode.js';
+import { GROUPS, STAT_KEYS, normalizeRouteStats, visibleGroups } from './serviceMode.js';
 import { getOfficialVersion } from './versions.js';
 import { fuelOf, vehicleDaysOf } from './reportLayout.js';
 
@@ -33,9 +34,9 @@ const VEHICLE_HEADER = [
   '無障礙車輛數低地板', '行駛延日車數', '燃料柴油', '燃料汽油', '燃料液化石油氣',
   '包車出租客運人數', '包車出租行駛延日車數',
 ];
-const ROUTE_HEADER = [
-  '序號', '業者', '路線編號', '起站', '訖站', '月底營業里程', '免收費', '公路轉市區', '幸福巴士', '幸福小黃', '台灣好行',
-  ...GROUPS.flatMap((g) => STAT_KEYS.map((k) => `${GROUP_PREFIX[g]}-${STAT_LABELS[k]}`)),
+const routeHeader = (groups) => [
+  '序號', '路線編號', '起站', '訖站', '月底營業里程', '免收費', '公路轉市區', '幸福巴士', '幸福小黃', '台灣好行',
+  ...groups.flatMap((g) => STAT_KEYS.map((k) => `${GROUP_PREFIX[g]}-${STAT_LABELS[k]}`)),
   '備註',
 ];
 
@@ -48,17 +49,46 @@ const statPeriod = (ym) => {
   return `統計期:${y - 1911}${String(m).padStart(2, '0')}  縣市別:花蓮縣`;
 };
 
+/** 可以匯出的月報：該月「已完成」的正式版本（申請變更中的不算）。 */
+export const isExportable = (report, yearMonth) => report?.yearMonth === yearMonth && report.reviewState === 'completed';
+
 function completedOf(entries, yearMonth) {
   return entries
-    .filter((e) => e.report?.yearMonth === yearMonth && ['completed', 'changeRequested'].includes(e.report.reviewState))
+    .filter((e) => isExportable(e.report, yearMonth))
     .map((e) => ({ operator: e.operator, version: getOfficialVersion(e.report) }))
     .filter((e) => e.version);
 }
 
+/**
+ * 依「該月應填報的業者」排出匯出列（2026-11-27 確認 #36）：expected＝應填報業者（依業者清單順序），
+ * 沒有已完成月報的業者 version 為 null（數字填 0）。沒傳 expected 時只列有已完成月報的業者。
+ */
+function rowsOf(entries, yearMonth, expected) {
+  const done = completedOf(entries, yearMonth);
+  if (!expected) return done;
+  return expected.map((op) => done.find((e) => e.operator.id === op.id) ?? { operator: op, version: null });
+}
+
+/** 某月應填報、但還沒有已完成月報的業者（匯出時提醒用）。 */
+export function missingOperators(entries, yearMonth, expected) {
+  const done = new Set(completedOf(entries, yearMonth).map((e) => e.operator.id));
+  return expected.filter((op) => !done.has(op.id));
+}
+
+/**
+ * 駕駛員概況匯出用（FR-031）：有傳 expected 時列出所有應填報業者，沒有資料的人數為 0；
+ * 否則只列該月已完成月報裡有填駕駛員概況的業者。依業者清單順序。
+ */
+export function driverEntries(entries, yearMonth, expected) {
+  return rowsOf(entries, yearMonth, expected)
+    .filter((e) => expected || e.version?.fields?.drivers)
+    .map((e) => ({ operator: e.operator, drivers: e.version?.fields?.drivers ?? null }));
+}
+
 function routeStats(operator, version, route) {
-  const snap = version.serviceModes?.[route.routeNo] ?? route.serviceModes;
+  const snap = version?.serviceModes?.[route.routeNo] ?? route.serviceModes;
   const r = { ...route, serviceModes: snap };
-  return { route: r, stats: normalizeRouteStats(r, version.fields?.routes?.[route.routeNo]) };
+  return { route: r, stats: normalizeRouteStats(r, version?.fields?.routes?.[route.routeNo]) };
 }
 
 const add = (a, b) => a + b;
@@ -102,9 +132,12 @@ function sumKeys(list) {
   return out;
 }
 
-/** Operator-wise export in the Ministry monthly format (table 20622-01-11-2), two sheets. */
-export function buildOperatorSheets(entries, yearMonth) {
-  const done = completedOf(entries, yearMonth);
+/**
+ * Operator-wise export in the Ministry monthly format (table 20622-01-11-2), two sheets.
+ * expected：該月應填報的業者（有傳時沒有資料的業者也列出、數字為 0）。
+ */
+export function buildOperatorSheets(entries, yearMonth, expected) {
+  const done = rowsOf(entries, yearMonth, expected);
   const per = done.map((e) => ({ e, t: operatorRow(e.operator, e.version) }));
   const total = sumKeys(per.map((p) => p.t));
 
@@ -112,10 +145,10 @@ export function buildOperatorSheets(entries, yearMonth) {
 
   const vRows = done.map((e) => {
     const v = e.operator.vehicles ?? {};
-    const c = e.version.fields?.charter ?? {};
-    const f = fuelOf(e.version.fields, e.operator);
+    const c = e.version?.fields?.charter ?? {};
+    const f = e.version ? fuelOf(e.version.fields, e.operator) : {};
     return [e.operator.name, v.total ?? 0, v.bus ?? 0, v.minibus ?? 0, v.electric ?? 0, v.accessible ?? 0, v.lowFloor ?? 0,
-      vehicleDaysOf(e.version.fields, e.operator) ?? 0, f.diesel ?? 0, f.gasoline ?? 0, f.lpg ?? 0, c.passengers ?? 0, c.vehicleDays ?? 0];
+      (e.version ? vehicleDaysOf(e.version.fields, e.operator) : 0) ?? 0, f.diesel ?? 0, f.gasoline ?? 0, f.lpg ?? 0, c.passengers ?? 0, c.vehicleDays ?? 0];
   });
   const vTotal = ['總計', ...VEHICLE_HEADER.slice(1).map((_, i) => round2(vRows.map((r) => r[i + 1]).reduce(add, 0)))];
   const rows2 = [vTotal, ...vRows];
@@ -127,35 +160,41 @@ export function buildOperatorSheets(entries, yearMonth) {
   };
 }
 
-/** Route-wise export (full version: fixed and reserved groups), optional single-operator filter. */
+const naturalRoute = (a, b) => String(a).localeCompare(String(b), 'zh-Hant', { numeric: true });
+
+/**
+ * 路線別匯出（格式同縣府自行彙整的「花蓮縣市區汽車客運業營運概況(路線別)」，2026-11-27 確認 #12）：
+ * 序號、路線編號、起訖站、月底營業里程、五個路線屬性，接著各組十個統計欄、備註；不列業者欄，依路線編號排序。
+ * 組別只放匯出路線有用到的（全是固定班次時只有「固定班次部份」）。operatorId：只匯出一家業者。
+ */
 export function buildRouteSheet(entries, yearMonth, operatorId) {
   const done = completedOf(entries, yearMonth).filter((e) => !operatorId || e.operator.id === operatorId);
-  const rows = [];
-  let seq = 0;
-  for (const e of done) {
-    for (const route of e.operator.routes) {
-      const { stats } = routeStats(e.operator, e.version, route);
-      const a = route.attrs ?? {};
-      seq += 1;
-      rows.push([
-        seq, e.operator.name, route.routeNo, route.origin, route.destination, route.monthEndMileage,
-        a.freeFare ?? 0, a.ruralToUrban ?? 0, a.happyBus ?? 0, a.happyTaxi ?? 0, a.taiwanTrip ?? 0,
-        ...GROUPS.flatMap((g) => STAT_KEYS.map((k) => stats[g][k])),
-        e.version.fields?.routeNotes?.[route.routeNo] ?? '',
-      ]);
-    }
-  }
-  const firstStat = 11;
-  const total = ['總計', '', '', '', '', '', '', '', '', '', ''];
-  for (let i = firstStat; i < firstStat + GROUPS.length * STAT_KEYS.length; i += 1) {
+  const items = done.flatMap((e) => e.operator.routes.map((route) => ({ e, ...routeStats(e.operator, e.version, route) })));
+  const groups = items.length ? visibleGroups(items.map((x) => x.route)) : ['fixed'];
+  items.sort((a, b) => naturalRoute(a.route.routeNo, b.route.routeNo));
+  const rows = items.map(({ e, route, stats }, i) => {
+    const a = route.attrs ?? {};
+    return [
+      i + 1, route.routeNo, route.origin, route.destination, route.monthEndMileage,
+      a.freeFare ?? 0, a.ruralToUrban ?? 0, a.happyBus ?? 0, a.happyTaxi ?? 0, a.taiwanTrip ?? 0,
+      ...groups.flatMap((g) => STAT_KEYS.map((k) => stats[g][k])),
+      e.version.fields?.routeNotes?.[route.routeNo] ?? '',
+    ];
+  });
+  const firstStat = 10;
+  const total = ['總計', '', '', '', '', '', '', '', '', ''];
+  for (let i = firstStat; i < firstStat + groups.length * STAT_KEYS.length; i += 1) {
     total.push(round2(rows.map((r) => r[i]).reduce(add, 0)));
   }
   total.push('');
+  const header = routeHeader(groups);
   const all = [...rows, total];
   return {
     name: '路線別營運概況',
-    header: ROUTE_HEADER,
+    groups,
+    header,
     rows: all,
-    aoa: [['市區汽車客運路線別營運概況'], [statPeriod(yearMonth)], ROUTE_HEADER, ...all],
+    statPeriod: statPeriod(yearMonth),
+    aoa: [['市區汽車客運路線別營運概況'], [statPeriod(yearMonth)], header, ...all],
   };
 }

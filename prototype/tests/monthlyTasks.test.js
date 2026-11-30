@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ROLES, PAGES, applies, tasksForMonth, hasPending, defaultRoleTab, visibleTabs, pageHref, roleOperators, doneKey } from '../js/monthlyTasks.js';
+import { ROLES, PAGES, applies, tasksForMonth, defaultRoleTab, visibleTabs, pageHref, roleOperators } from '../js/monthlyTasks.js';
 
 const OPS = JSON.parse(readFileSync(new URL('../data/seed.json', import.meta.url), 'utf8')).operators;
 const opNames = (id, session = { role: 'county' }) => roleOperators(role(id), OPS, session).map((o) => o.name);
@@ -29,17 +29,6 @@ test('該月清單依週期分組，順序為每月→每季→每半年→每�
   assert.deepEqual(tasksForMonth(role('t3'), 11).map((g) => g.f), ['M', 'H', 'Y']);
   assert.equal(tasksForMonth(role('thi'), 2).some((g) => g.f === 'Q'), true); // 票證、派車單上架
   assert.equal(tasksForMonth(role('t3'), 2).some((g) => g.f === 'Q'), false);
-});
-
-test('橘點：已到的月份有必做未勾才顯示；選做、未來月份不算', () => {
-  const city = role('t3');
-  const none = () => false;
-  const all = () => true;
-  const onlyReq = (i) => city.items[i].req;
-  assert.equal(hasPending(city, 3, 11, none), true);
-  assert.equal(hasPending(city, 3, 11, onlyReq), false); // 選做沒勾也不提醒
-  assert.equal(hasPending(city, 12, 11, none), false); // 未來月份
-  assert.equal(hasPending(city, 11, 11, all), false);
 });
 
 test('必做與選做：提供資料、補貼為必做；資料完整度、營運績效為選做', () => {
@@ -108,8 +97,6 @@ test('業者子分頁：市區公車、幸福巴士 1.0／2.0 依正式業者名
   for (const id of ['t4', 't5', 't6', 'thi']) assert.deepEqual(opNames(id), []);
 });
 
-test('業者登入只看到自己的子分頁；勾選紀錄依業者分開', () => {
+test('業者登入只看到自己的子分頁', () => {
   assert.deepEqual(opNames('t3', { role: 'operator', operatorId: 'op_demo_u1' }), ['華聯客運']);
-  assert.notEqual(doneKey(2026, 11, 't3', 0, 'op_demo_u1'), doneKey(2026, 11, 't3', 0, 'op_demo_u2'));
-  assert.equal(doneKey(2026, 11, 't6', 0), 'huabus-task|2026|11|t6|0');
 });

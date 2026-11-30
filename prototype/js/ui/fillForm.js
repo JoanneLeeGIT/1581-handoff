@@ -3,8 +3,9 @@ import { getStatus, STATUS } from '../status.js';
 import { submitWindow, slashDate } from '../schedule.js';
 import { can } from '../permissions.js';
 import { getToday } from '../clock.js';
-import { getCurrentVersion, pendingChange } from '../versions.js';
-import { submitReport, saveAsCounty, requestChange } from '../store.js';
+import { getCurrentVersion, getOfficialVersion, pendingChange } from '../versions.js';
+import { submitReport, saveAsCounty, requestChange, getReport } from '../store.js';
+import { isDriverMonth, previousDriverMonth, driverRefRocYear } from '../drivers.js';
 import { esc, statusBadge, toast, msg, backLink } from './common.js';
 import { mountThreadBoard, threadPanelOpen, threadToggle } from './threadBoard.js';
 import { renderReportSheets, bindGuideToggle, bindSheetInteractions, recompute, collectFields, importShiftDetail, fillProgress } from './fields.js';
@@ -37,6 +38,13 @@ export function renderFillPage(root, { operator, yearMonth, session, report }) {
   const pending = pendingChange(report);
   const baseNo = pending?.baseVersion ?? report?.currentVersion;
   const initial = getCurrentVersion(report)?.fields ?? {};
+  // 一月月報的駕駛員概況：今年還沒填時，帶入去年一月月報（正式版本）的數字供修改
+  let driverPrefill;
+  if (isDriverMonth(yearMonth) && !initial.drivers) {
+    const prevYm = previousDriverMonth(yearMonth);
+    const prev = getOfficialVersion(getReport(operator.id, prevYm))?.fields?.drivers;
+    if (prev) driverPrefill = { drivers: prev, rocYear: driverRefRocYear(prevYm) };
+  }
   const shiftBtn = operator.shiftDetailAvailable
     ? '<button type="button" class="hb-btn hb-btn-sm hb-btn-white" id="shift-import"><i class="bi bi-box-arrow-in-down"></i>從班次明細帶入</button>' : '';
   // 已有送出紀錄時顯示任務留言板，業者可對照縣府的留言更正、回覆
@@ -77,7 +85,7 @@ export function renderFillPage(root, { operator, yearMonth, session, report }) {
       ${notice ? `<div class="rpt-notice">${notice}</div>` : ''}
       <div class="rpt-body${hasBoard && threadPanelOpen() ? ' is-threads-open' : ''}">
       <form id="fill-form" class="rpt-body-main" novalidate>
-        ${renderReportSheets(operator, initial, { mode: 'edit', yearMonth, topBar: statusBar })}
+        ${renderReportSheets(operator, initial, { mode: 'edit', yearMonth, topBar: statusBar, driverPrefill })}
         ${isCounty ? '' : isChange
     ? `<div class="rpt-field"><label class="hb-label" for="change-reason">變更原因（必填）</label><textarea class="hb-textarea" id="change-reason" rows="2" placeholder="例如包車出租人數填錯，需更正。縣府會依此決定駁回、退回或同意。">${esc(pending?.reason ?? '')}</textarea></div>`
     : '<div class="rpt-field"><label class="hb-label" for="file-note">給縣府的留言（選填）</label><textarea class="hb-textarea" id="file-note" rows="2" placeholder="例如本月停駛、資料補正的說明。送出後會出現在任務留言板。"></textarea></div>'}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOperatorSheets, buildRouteSheet } from '../js/export.js';
+import { buildOperatorSheets, buildRouteSheet, isExportable, missingOperators } from '../js/export.js';
+import { isActive, expectedOperators } from '../js/operators.js';
 import { zeroGroup } from '../js/serviceMode.js';
 
 // All data below is invented for the test (constitution principle I).
@@ -172,4 +173,40 @@ test('nothing is exported when no report is completed', () => {
   const none = [rep(opA, '2026-10', 'reviewing', fieldsA)];
   assert.equal(buildOperatorSheets(none, '2026-10').sheet1.rows.length, 1);
   assert.equal(buildRouteSheet(none, '2026-10').rows.length, 1);
+});
+
+test('申請變更中的月份不匯出（#13）', () => {
+  const pending = [rep(opA, '2026-10', 'changeRequested', fieldsA), rep(opB, '2026-10', 'completed', fieldsB)];
+  assert.deepEqual(buildOperatorSheets(pending, '2026-10').sheet1.rows.slice(1).map((r) => r[0]), ['乙公所']);
+  assert.equal(isExportable(pending[0].report, '2026-10'), false);
+});
+
+test('業者別依應填報業者列出，沒有已完成月報的業者數字為 0（#36）', () => {
+  const { sheet1, sheet2 } = buildOperatorSheets(entries, '2026-10', [opA, opC, opB]);
+  assert.deepEqual(sheet1.rows.slice(1).map((r) => r[0]), ['甲客運', '丙客運', '乙公所']);
+  const c = sheet1.rows[2];
+  assert.equal(c[col(sheet1, '客運人數')], 0);
+  assert.equal(sheet1.rows[0][col(sheet1, '業者家數')], 3);
+  assert.equal(sheet2.rows[2][col(sheet2, '包車出租客運人數')], 0);
+  assert.deepEqual(missingOperators(entries, '2026-10', [opA, opC, opB]).map((o) => o.name), ['丙客運']);
+});
+
+test('路線別：照縣府彙整格式，不列業者欄、依路線編號排序，只放用到的組別（#12）', () => {
+  const s = buildRouteSheet(entries, '2026-10');
+  assert.equal(s.header.includes('業者'), false);
+  assert.deepEqual(s.header.slice(0, 5), ['序號', '路線編號', '起站', '訖站', '月底營業里程']);
+  assert.deepEqual(s.groups, ['fixed', 'reserved']);
+  const onlyA = buildRouteSheet(entries, '2026-10', 'a');
+  assert.deepEqual(onlyA.groups, ['fixed']);
+  assert.equal(onlyA.header.length, 10 + 10 + 1);
+  const mixed = { ...opA, routes: [{ ...opA.routes[1], routeNo: '10' }, { ...opA.routes[0], routeNo: '9A' }] };
+  const s2 = buildRouteSheet([rep(mixed, '2026-10', 'completed', { routes: {} })], '2026-10');
+  assert.deepEqual(s2.rows.slice(0, 2).map((r) => r[1]), ['9A', '10']);
+});
+
+test('停駛業者：停駛後的月份不在應填報名單（#36）', () => {
+  const stop = { ...opB, activeUntil: '2025-07' };
+  assert.equal(isActive(stop, '2025-07'), true);
+  assert.equal(isActive(stop, '2025-08'), false);
+  assert.deepEqual(expectedOperators([opA, stop], '2025-08').map((o) => o.id), ['a']);
 });

@@ -314,13 +314,11 @@ table.hb-sheet .km-src-icon { margin-right: 4px; font-size: 12px; color: var(--h
 .mt-months { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .mt-months-label { margin: 0; white-space: nowrap; }
 .mt-months .hb-seg button { position: relative; flex: none; min-width: 48px; padding: 0 8px; font-variant-numeric: tabular-nums; }
-.mt-dot { position: absolute; top: 3px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hb-accent); }
 .mt-note { margin: -4px 0 0; font-size: 14px; }
 
 /* 業者子分頁（市區公車、幸福巴士 1.0／2.0）：比單位分頁小一級，下方加分隔線 */
 .mt-ops { display: flex; flex-wrap: wrap; gap: 4px 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hb-box-border); }
 .mt-op { position: relative; padding: 4px 12px; font-size: 15px; }
-.mt-op .mt-dot { top: 4px; right: 3px; }
 .mt-op-name { margin: 0; font-size: 18px; font-weight: 700; color: var(--hb-text-strong); }
 .rpt-progress[hidden] { display: none; }
 
@@ -329,26 +327,21 @@ table.hb-sheet .km-src-icon { margin-right: 4px; font-size: 12px; color: var(--h
 .mt-group-head { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 400; color: var(--hb-muted2); }
 .mt-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .mt-item {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 12px 16px;
+  display: block; padding: 12px 16px;
   border: 1px solid var(--hb-box-border); border-radius: 10px; background: #fff; transition: border-color .15s ease, background-color .15s ease;
 }
 .mt-item:hover { border-color: #b9c7da; }
-.mt-item > input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--hb-focus); cursor: pointer; }
-.mt-item > input:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: 2px; }
 /* 必做／選做標籤：必做用強調色（同 @提及標籤），選做用灰 */
 .mt-req, .mt-opt { display: inline-flex; align-items: center; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 .mt-req { background: #fff1e8; color: #c2410c; }
 .mt-opt { background: var(--hb-sheet-head); color: var(--hb-muted2); }
 .mt-year .mt-opt { margin-left: 8px; }
-.mt-item-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 16px; font-weight: 700; line-height: 24px; color: var(--hb-text-strong); cursor: pointer; }
+.mt-item-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 16px; font-weight: 700; line-height: 24px; color: var(--hb-text-strong); margin: 0; }
 .mt-steps { margin: 6px 0 0; padding-left: 20px; font-size: 15px; line-height: 1.6; color: var(--hb-text); }
 .mt-steps li + li { margin-top: 2px; }
 .mt-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 a.mt-link { text-decoration: none; }
 a.mt-link .bi { font-size: 11px; }
-.mt-item.is-done { background: var(--hb-sheet-head); }
-.mt-item.is-done .mt-item-title > span { text-decoration: line-through; color: var(--hb-muted2); }
-.mt-item.is-done .mt-steps { color: var(--hb-muted2); }
 
 /* 全年一覽 */
 .mt-sec-head { display: flex; align-items: baseline; gap: 4px 16px; flex-wrap: wrap; }
@@ -392,3 +385,62 @@ a.mt-link .bi { font-size: 11px; }
 .tk-picked-x:hover { color: var(--hb-text-table); }
 .tk-file > div + div { margin-top: 4px; }
 .tk-file-sub { margin-left: 8px; font-size: 13px; color: var(--hb-muted2); }
+
+/* 駕駛員概況（每年一月月報，FR-031） */
+.drv-subtitle { margin: 16px 0 8px; font-size: 16px; font-weight: 700; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.drv-prefill { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 4px; font-size: 14px; }
+.drv-check:empty { display: none; }
+.drv-check { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--hb-warn-bg); color: var(--hb-warn-text); font-size: 14px; }
+table.sheet-drivers { width: auto; }
+table.sheet-drivers th.drv-corner { position: relative; text-align: left; line-height: 1.2; }
+table.sheet-drivers th.drv-corner span { display: block; }
+table.sheet-drivers th.drv-corner span:first-child { text-align: right; }
+
+/* 工作表 1 總計列：A–J 合併成一格（同原表，2026-11-27 確認 #1） */
+table.hb-sheet tfoot th.sheet-total-label { text-align: center; letter-spacing: .2em; }
+/* 駕駛員概況：年資表的性別人數沿用年齡表，各組合計對不上時提示 */
+table.sheet-drivers td.is-warn { color: var(--hb-danger, #b3261e); }
+table.sheet-drivers .drv-gap { display: block; font-size: 12px; font-weight: 500; }
+
+/* 延人公里：標題列的統一切換圖示＋公式選單（2026-11-27 確認 #6） */
+table.hb-sheet thead th .km-all { position: relative; display: inline-flex; vertical-align: middle; margin-left: 4px; }
+.km-menu {
+  position: absolute; z-index: 1000; min-width: 260px; max-width: calc(100vw - 16px); padding: 6px;
+  background: #fff; border: 1px solid var(--hb-box-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(23, 36, 44, .16);
+  display: flex; flex-direction: column; font-size: 14px;
+}
+.km-menu-head { padding: 4px 10px 6px; font-weight: 700; color: var(--hb-text-strong); }
+.km-menu-sec { padding: 6px 10px 2px; font-size: 12px; color: var(--hb-muted2); }
+.km-menu-sub { padding: 4px 10px 0 22px; font-size: 12px; color: var(--hb-muted2); }
+.km-menu-sep { height: 1px; margin: 6px 4px; background: var(--hb-box-border); }
+.km-menu [role="menuitemradio"] {
+  display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; color: var(--hb-text);
+  background: none; border: 0; border-radius: 6px; padding: 6px 10px 6px 22px; cursor: pointer; position: relative;
+}
+.km-menu [role="menuitemradio"]:hover, .km-menu [role="menuitemradio"]:focus-visible { background: var(--hb-info-bg); outline: none; }
+.km-menu [role="menuitemradio"][aria-checked="true"]::before { content: "✓"; position: absolute; left: 7px; color: var(--hb-info); font-weight: 700; }
+
+/* 月報總覽：停駛後的月份（#36） */
+.hb-ic-inactive { display: inline-flex; align-items: center; justify-content: center; width: auto; font-size: 11px; line-height: 1; color: var(--hb-muted2); }
+.hb-cell.st-inactive { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0, 0, 0, .035) 4px 8px); cursor: default; }
+.ex-range { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 票證：檢核、TICP 欄位檢查、刪檔、留言（2026-11-27 確認 #16、#18） */
+.tk-review { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.tk-ticp { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap; }
+.tk-ticp.is-ok { color: var(--hb-st-completed, #1f7a4d); }
+.tk-ticp.is-bad { color: var(--hb-danger, #b3261e); white-space: normal; }
+.tk-ticpcol > div, .tk-file-row { min-height: 28px; display: flex; align-items: center; gap: 6px; }
+.tk-del { margin-left: auto; border: 0; background: none; color: var(--hb-muted2); border-radius: 6px; padding: 2px 6px; cursor: pointer; }
+.tk-del:hover, .tk-del:focus-visible { color: var(--hb-danger, #b3261e); background: #fdecea; outline: none; }
+.tk-tag-muted { color: var(--hb-muted2); }
+.tk-picked .tk-ticp { margin-left: 8px; }
+.tk-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tk-ev { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; color: var(--hb-muted2); }
+.tk-ev-meta { font-size: 13px; }
+.tk-cm { padding: 10px 14px; border: 1px solid var(--hb-box-border); border-radius: 10px; background: #fff; }
+.tk-cm.is-county { background: var(--hb-info-bg); border-color: transparent; }
+.tk-cm-head { display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
+.tk-cm-head span { color: var(--hb-muted2); font-size: 13px; }
+.tk-cm p { margin: 4px 0 0; white-space: pre-line; }
+.tk-compose { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
