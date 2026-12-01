@@ -60,10 +60,12 @@ test('uploads are filtered by operator and month, newest first', () => {
   assert.deepEqual(uploadsFor(list, 'a', '2026-10').map((u) => u.uploadedAt.slice(8, 10)), ['03', '01']);
 });
 
-test('only Excel / CSV files are accepted', async () => {
+test('票證只收 TICP 的 XML、ZIP（#44）；派車單收 CSV、Excel（#51）', async () => {
   const { isTicketFile } = await import('../js/ticket.js');
-  for (const n of ['a.csv', 'B.XLSX', '票證.xls', 'ticp.XML']) assert.equal(isTicketFile(n), true, n);
-  for (const n of ['a.pdf', 'a.png', 'a.jpg', 'a.docx', 'csv', 'a.csv.pdf', '', undefined]) assert.equal(isTicketFile(n), false, String(n));
+  for (const n of ['ticp.XML', '202510_ic_HUA_0901_01.zip']) assert.equal(isTicketFile(n), true, n);
+  for (const n of ['a.csv', 'B.XLSX', 'a.pdf', 'a.png', 'csv', 'a.xml.pdf', '', undefined]) assert.equal(isTicketFile(n), false, String(n));
+  for (const n of ['a.csv', 'B.XLSX', '派車單.xls']) assert.equal(isTicketFile(n, 'dispatch'), true, n);
+  for (const n of ['a.xml', 'a.zip', 'a.pdf']) assert.equal(isTicketFile(n, 'dispatch'), false, n);
 });
 
 test('multi-file upload: totals, dedupe by name, old single-file records', async () => {
@@ -95,10 +97,48 @@ test('以哪一次上傳為準：申請中、被駁回的不算', async () => {
   assert.equal(officialUpload([{ id: 4, change: 'approved' }, ...list]).id, 4);
 });
 
-test('TICP 欄位檢查：依表頭比對，忽略大小寫（#18，欄位暫定）', async () => {
+test('TICP 欄位檢查：依「TICP檔案上傳說明」的 26 個欄位，忽略大小寫（#44）', async () => {
   const { checkTicpHeader, TICP_FIELDS } = await import('../js/ticket.js');
+  assert.equal(TICP_FIELDS.length, 26);
   assert.deepEqual(checkTicpHeader(TICP_FIELDS.map((f) => f.toUpperCase())), { ok: true, missing: [] });
-  const r = checkTicpHeader(['TxnDateTime', 'CardID']);
+  const r = checkTicpHeader(['ID', 'IDType']);
   assert.equal(r.ok, false);
-  assert.ok(r.missing.includes('Amount'));
+  assert.ok(r.missing.includes('PaymentPrice'));
+  assert.equal(r.missing.length, 24);
+});
+
+test('TICP 檔名：YYYYMM_ic_HUA_業者編號_序號.xml／.zip，月份要和資料月份相同（#44）', async () => {
+  const { checkTicpName } = await import('../js/ticket.js');
+  assert.deepEqual(checkTicpName('202510_ic_HUA_0901_01.xml', '2025-10'), { ok: true, month: '2025-10' });
+  assert.equal(checkTicpName('202510_IC_hua_0901_02.ZIP', '2025-10').ok, true);
+  assert.equal(checkTicpName('票證資料_202510.xml', '2025-10').ok, false);
+  assert.equal(checkTicpName('202509_ic_HUA_0901_01.xml', '2025-10').ok, false, '月份不同');
+});
+
+test('更新機制：同名檔取代舊檔，名稱不同視為新增；申請中、被駁回的不算（#44）', async () => {
+  const { effectiveFiles, isReplaced } = await import('../js/ticket.js');
+  const old = { uploadedAt: '2026-11-02', files: [{ fileName: 'a.zip', rows: 10 }, { fileName: 'b.zip', rows: 5 }] };
+  const fix = { uploadedAt: '2026-11-05', files: [{ fileName: 'a.zip', rows: 12 }] };
+  const pend = { uploadedAt: '2026-11-20', change: 'pending', files: [{ fileName: 'b.zip', rows: 99 }] };
+  const list = [pend, fix, old];
+  assert.deepEqual(effectiveFiles(list).map((f) => [f.fileName, f.rows]), [['a.zip', 12], ['b.zip', 5]]);
+  assert.equal(isReplaced(list, old, 'a.zip'), true);
+  assert.equal(isReplaced(list, old, 'b.zip'), false, '申請中的不算');
+});
+
+test('派車單：每季一次，格子在季末月；季後首月 1–15 日上傳，次月底上架（#51）', async () => {
+  const { isKindMonth, getTicketStatus, dueWindow, publishMonth, canUploadNow, needsDispatch, quarterLabel } = await import('../js/ticket.js');
+  assert.equal(isKindMonth('dispatch', '2026-09'), true);
+  assert.equal(isKindMonth('dispatch', '2026-08'), false);
+  assert.equal(isKindMonth('ticket', '2026-08'), true);
+  assert.deepEqual(dueWindow('2026-09', 'dispatch'), { from: '2026-10-01', to: '2026-10-15' });
+  assert.deepEqual(publishMonth('2026-09', 'dispatch'), { year: 2026, month: 11 });
+  assert.equal(getTicketStatus([], '2026-09', '2026-10-16', null, 'dispatch'), 'overdue');
+  assert.equal(getTicketStatus([], '2026-08', '2026-10-16', null, 'dispatch'), 'none');
+  assert.equal(canUploadNow('2026-08', '2026-11-30', 'dispatch'), false);
+  assert.equal(quarterLabel('2026-09'), '2026 年第 3 季');
+  assert.equal(needsDispatch({ type: 'happybus', happybusVersion: '2.0' }), true);
+  assert.equal(needsDispatch({ type: 'happybus', happybusVersion: '1.0' }), false);
+  assert.equal(needsDispatch({ type: 'urban', lineRoutes: [{ kind: 'minibus' }] }), true, '太魯閣客運（市民小巴）');
+  assert.equal(needsDispatch({ type: 'highway', lineRoutes: [{ kind: 'highway' }] }), false);
 });

@@ -40,11 +40,12 @@ test('必做與選做：提供資料、補貼為必做；資料完整度、營�
   }
 });
 
-test('公路客運、市民小巴不需車輛資料；市民小巴票證限固定線、派車單限預約線', () => {
+test('公路客運、市民小巴不需車輛資料；市民小巴（太魯閣客運）上傳票證與派車單資料（#51）', () => {
   assert.ok(!titles('t4').includes('更新車輛資料'));
   assert.ok(!titles('t5').includes('更新車輛資料'));
-  assert.equal(role('t5').items.find((x) => x.t === '上傳票證資料').scope, '僅固定線');
-  assert.equal(role('t5').items.find((x) => x.t === '提供派車單資料').scope, '僅預約線');
+  assert.ok(titles('t5').includes('上傳票證資料'));
+  assert.ok(titles('t5').includes('上傳派車單資料'));
+  assert.ok(titles('t2').includes('上傳派車單資料'));
 });
 
 test('票證與準點率分開；縣府每月檢核營運概況月報；監理站沒有分頁', () => {
@@ -98,7 +99,7 @@ test('業者子分頁：市區公車、幸福巴士 1.0／2.0、公路客運、�
   assert.ok(opNames('t1').every((n) => n.endsWith('公所')));
   assert.deepEqual(opNames('t2').sort(), ['羅山社區發展協會', '花蓮縣卓溪鄉卓清社區發展協會', '花蓮縣萬榮鄉馬遠社區發展協會'].sort());
   assert.deepEqual(opNames('t4'), ['示範公路客運']);
-  assert.deepEqual(opNames('t5'), ['示範市民小巴']);
+  assert.deepEqual(opNames('t5'), ['太魯閣客運'], '市民小巴由太魯閣客運營運（#51）');
   for (const id of ['t6', 'thi']) assert.deepEqual(opNames(id), []);
 });
 

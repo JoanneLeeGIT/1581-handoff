@@ -4,6 +4,7 @@ import { buildOperatorSheets, buildRouteSheet, GROUP_PREFIX } from './export.js'
 import { STAT_KEYS } from './serviceMode.js';
 import { buildDriverRows, driverRefRocYear } from './drivers.js';
 import { fillRocText, fillBody } from './xlsxTemplate.js';
+import { LINE_HEADER } from './lineReport.js';
 
 export const TEMPLATES = {
   operator: { file: '20622-01-11-2_市區汽車客運業營運概況.xlsx', title: '花蓮縣市區汽車客運業營運概況' },
@@ -188,4 +189,43 @@ export function routeWorkbook(ExcelJS, entries, yearMonth, { operatorId, sheetNa
   ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 5 }];
   ws.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:5' };
   return { wb, count: data.length };
+}
+
+/**
+ * 路線營運月報（公路客運、太魯閣客運市民小巴，2026-11-30 確認 #51）：照「業者名稱營運月報」的「月報範例」工作表——
+ * 第 1 列欄位名稱，第 2 列起一條路線一列，多個月份依序往下接（同太魯閣客運市民小巴營運月報的做法）。
+ * 客座公里、每公里乘客數、每公里營收、運輸效率用公式（同範例檔），並附上計算結果。rows：buildLineRows 的結果（各月份接在一起）。
+ */
+export function lineWorkbook(ExcelJS, rows, { sheetName = '月報' } = {}) {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(sheetName);
+  const font = (bold = false) => ({ name: FONT, size: 12, bold });
+  ws.columns = [6, 5, 12, 12, 16, 9, 10, 12, 12, 16, 8, 8, 11, 9, 11, 11, 11, 12, 11, 10, 20, 12].map((width) => ({ width }));
+  const head = ws.getRow(1);
+  LINE_HEADER.forEach((t, i) => {
+    const c = head.getCell(i + 1);
+    c.value = t;
+    c.font = font(true);
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+  });
+  head.height = 33;
+  // 公式欄：P＝K×M、R＝O÷M、S＝Q÷M、T＝O÷P（欄位順序見 LINE_COLS）
+  const FORMULA = { 15: (r) => `K${r}*M${r}`, 17: (r) => `IF(M${r}=0,"",O${r}/M${r})`, 18: (r) => `IF(M${r}=0,"",Q${r}/M${r})`, 19: (r) => `IF(P${r}=0,"",O${r}/P${r})` };
+  const FMT = { 5: '0.00', 12: '#,##0.0', 14: '#,##0.0', 15: '#,##0.00', 16: '#,##0', 17: '0.00', 18: '0.00', 19: '0.0000' };
+  rows.forEach((row, i) => {
+    const r = ws.getRow(i + 2);
+    row.forEach((v, c) => {
+      const cell = r.getCell(c + 1);
+      cell.value = FORMULA[c] && v !== null ? { formula: FORMULA[c](i + 2), result: v } : v;
+      cell.font = font();
+      if (FMT[c]) cell.numFmt = FMT[c];
+      cell.alignment = { vertical: 'middle', horizontal: typeof v === 'number' || FORMULA[c] ? 'right' : 'left' };
+    });
+  });
+  for (let r = 1; r <= rows.length + 1; r += 1) {
+    for (let c = 1; c <= LINE_HEADER.length; c += 1) ws.getCell(r, c).border = { top: thin, bottom: thin, left: thin, right: thin };
+  }
+  ws.views = [{ state: 'frozen', xSplit: 3, ySplit: 1 }];
+  return { wb, count: rows.length };
 }

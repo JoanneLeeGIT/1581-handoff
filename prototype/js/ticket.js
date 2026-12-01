@@ -2,6 +2,8 @@
 // 每月資料在下個月 1–15 日間上傳（例：10 月資料 → 11/1–11/15）；15 日前未上傳，16 日起顯示逾期。
 // 上架每季一次：季結束後的次月底（2、5、8、11 月底）上架該季資料（第 1 季 → 5 月底、第 2 季 → 8 月底、第 3 季 → 11 月底、第 4 季 → 隔年 2 月底）。
 // 只有票證資料，準點率由 THI 另外計算。幸福巴士暫不納入票證資料。
+// 派車單資料（2026-11-30 確認 #51）沿用同一套上傳、檢核流程：幸福巴士 2.0 與市民小巴（太魯閣客運）每季上傳一次。
+// 各函式的 kind：'ticket'（票證，預設）或 'dispatch'（派車單）。
 
 import { SCHEDULE, submitWindow, windowStatus, addMonths } from './schedule.js';
 
@@ -22,6 +24,27 @@ export const TICKET_STATUS = {
 /** 哪些業者要上傳票證資料：幸福巴士暫不納入。 */
 export const needsTicket = (op) => Boolean(op) && op.type !== 'happybus';
 
+/** 哪些業者要上傳派車單資料：幸福巴士 2.0、有市民小巴路線的業者（太魯閣客運）。 */
+export const needsDispatch = (op) => Boolean(op) && ((op.type === 'happybus' && op.happybusVersion === '2.0') || (op.lineRoutes ?? []).some((r) => r.kind === 'minibus'));
+
+/**
+ * 上傳資料的種類。label：畫面名稱；needs：哪些業者要上傳；quarterly：每季一次（資料月份＝季末月）；
+ * ext／accept：接受的檔案；ticp：是否檢查 TICP 欄位與檔名；publish：上架說明。
+ */
+export const FILE_KINDS = {
+  ticket: { id: 'ticket', label: '票證資料', needs: needsTicket, quarterly: false, ext: ['xml', 'zip'], accept: '.xml,.zip,text/xml,application/xml,application/zip,application/x-zip-compressed', extText: 'XML，或把同月份的 XML 放在同一個壓縮檔（.zip）', ticp: true,
+    notRequired: '幸福巴士暫不需提供票證資料。', who: '市區公車、公路客運、市民小巴（太魯閣客運）' },
+  dispatch: { id: 'dispatch', label: '派車單資料', needs: needsDispatch, quarterly: true, ext: ['csv', 'xlsx', 'xls'], accept: '.csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extText: 'CSV 或 Excel（.csv、.xlsx、.xls）', ticp: false,
+    notRequired: '只有幸福巴士 2.0 與市民小巴需要提供派車單資料。', who: '幸福巴士 2.0、市民小巴（太魯閣客運）' },
+};
+export const kindOf = (kind) => FILE_KINDS[kind] ?? FILE_KINDS.ticket;
+
+/** 這個月份格要不要上傳：派車單只有季末月（3、6、9、12 月）。 */
+export const isKindMonth = (kind, key) => !kindOf(kind).quarterly || Number(String(key).slice(5, 7)) % 3 === 0;
+
+/** 派車單的季別：'2026-09' → '2026 年第 3 季' */
+export const quarterLabel = (key) => `${key.slice(0, 4)} 年第 ${Math.ceil(Number(key.slice(5, 7)) / 3)} 季`;
+
 /** 'YYYY-MM' → { year, month }；格式不對回傳 null */
 export function parseMonth(key) {
   const m = /^(\d{4})-(\d{2})$/.exec(key ?? '');
@@ -37,16 +60,17 @@ export function monthLabel(key) {
 }
 
 /** 這個月的資料要在哪個月上傳（依 schedule.js，目前是下個月）：{ year, month } */
-export const dueMonth = (key) => addMonths(key, SCHEDULE.ticket.monthsAfter);
+export const dueMonth = (key, kind = 'ticket') => addMonths(key, SCHEDULE[kind].monthsAfter);
 
 /** 上傳期間：{ from: 'YYYY-MM-01', to: 'YYYY-MM-15' } */
-export const dueWindow = (key) => submitWindow('ticket', key);
+export const dueWindow = (key, kind = 'ticket') => submitWindow(kind, key);
 
 /** 月結束的隔天起就有完整資料，可以上傳。 */
-export const availableFrom = (key) => dueWindow(key).from;
+export const availableFrom = (key, kind = 'ticket') => dueWindow(key, kind).from;
 
 /** 這個月的資料在哪個月底上架：所屬季結束後的第二個月（上傳月的次月）。{ year, month } */
-export function publishMonth(key) {
+export function publishMonth(key, kind = 'ticket') {
+  if (kind === 'dispatch') return addMonths(key, 2); // 派車單：上傳月的次月底上架
   const { month } = parseMonth(key);
   const quarterEnd = Math.ceil(month / 3) * 3;
   return addMonths(key, quarterEnd - month + 2);
@@ -63,10 +87,11 @@ export function uploadsFor(uploads, operatorId, key) {
  * 月狀態：有檢核紀錄時依檢核狀態（檢核中／待更新／已完成／申請變更）；有上傳但沒有檢核紀錄（舊資料）＝檢核中；
  * 都沒有時依日期：下個月 1 日前＝未開始、1–15 日＝開放上傳、16 日起＝逾期未繳。today 'YYYY-MM-DD'
  */
-export function getTicketStatus(list, key, today, review) {
+export function getTicketStatus(list, key, today, review, kind = 'ticket') {
   if (review?.reviewState) return review.reviewState;
   if (list?.length) return 'reviewing';
-  return windowStatus('ticket', key, today);
+  if (!isKindMonth(kind, key)) return 'none';
+  return windowStatus(kind, key, today);
 }
 
 // ---------- 檢核與申請變更（#16） ----------
@@ -122,7 +147,24 @@ export const reviewKey = (operatorId, month) => `${operatorId}|${month}`;
  * TICP 格式必要欄位。暫定：尚未取得 TICP 票證資料格式規格，先列常見欄位供原型示範（待確認），
  * 拿到規格後只改這裡。比對時忽略大小寫與前後空白。
  */
-export const TICP_FIELDS = ['TxnDateTime', 'CardID', 'RouteID', 'BoardingStop', 'AlightingStop', 'Amount'];
+export const TICP_FIELDS = [
+  'ID', 'IDType', 'HolderType', 'TicketType', 'SubTicketType', 'PlateNumber', 'RouteUID', 'RouteName', 'SubRouteUID', 'SubRouteName',
+  'Direction', 'FarePricingType', 'StopOrStation', 'BoardingStopUID', 'BoardingStopName', 'BoardingStopSequence', 'BoardingTime',
+  'DeboardingStopUID', 'DeboardingStopName', 'DeboardingStopSequence', 'DeboardingTime', 'Price', 'Discount', 'TransferCode', 'DiscountInfo', 'PaymentPrice',
+];
+
+/**
+ * TICP 檔名規則（「TICP檔案上傳說明」）：YYYYMM_ic_HUA_業者編號_序號.xml，同月份的 XML 可放在同一個壓縮檔（同樣命名，副檔名 .zip）。
+ * 例：202510_ic_HUA_0901_01.xml。回傳 { ok, month }（month＝檔名的資料月份 'YYYY-MM'）。
+ */
+export const TICP_NAME = /^(\d{4})(\d{2})_ic_HUA_[A-Za-z0-9]+_\d{2}\.(xml|zip)$/i;
+export function checkTicpName(name, key) {
+  const m = TICP_NAME.exec(String(name ?? '').trim());
+  if (!m) return { ok: false, error: '檔名不符合 TICP 規則（例：202510_ic_HUA_0901_01.xml）' };
+  const month = `${m[1]}-${m[2]}`;
+  if (key && month !== key) return { ok: false, month, error: `檔名的資料月份是 ${m[1]}/${m[2]}，和上傳的月份不同` };
+  return { ok: true, month };
+}
 
 /** 依表頭檢查是否符合 TICP 欄位：回傳 { ok, missing }。 */
 export function checkTicpHeader(header) {
@@ -143,9 +185,26 @@ export function readXmlRecords(doc) {
   return { rows: records.length, header };
 }
 
+/**
+ * 同一個月份裡「目前有效」的檔案（TICP 更新機制）：新上傳的檔案和舊檔同名＝取代舊檔，名稱不同＝新增資料。
+ * list 為新的在前；申請變更中、被駁回的那次上傳不算。回傳 [{ ...file, uploadedAt }]，依檔名排序。
+ */
+export function effectiveFiles(list) {
+  const map = new Map();
+  for (const u of [...(list ?? [])].reverse()) {
+    if (u.change === 'pending' || u.change === 'rejected') continue;
+    for (const f of uploadFiles(u)) map.set(f.fileName, { ...f, uploadedAt: u.uploadedAt });
+  }
+  return [...map.values()].sort((a, b) => a.fileName.localeCompare(b.fileName));
+}
+
+/** 這次上傳的某個檔案後來被同名檔取代了沒有。 */
+export const isReplaced = (list, upload, fileName) => (list ?? []).some((u) => u !== upload && u.uploadedAt > upload.uploadedAt
+  && u.change !== 'pending' && u.change !== 'rejected' && uploadFiles(u).some((f) => f.fileName === fileName));
+
 /** 是否晚於期限上傳（用上傳時間的日期比對，台灣時間）。 */
-export function isLate(upload, key) {
-  return localDate(upload.uploadedAt) > dueWindow(key).to;
+export function isLate(upload, key, kind = 'ticket') {
+  return localDate(upload.uploadedAt) > dueWindow(key, kind).to;
 }
 
 /** ISO 時間 → 台灣日期 'YYYY-MM-DD'（原型固定 UTC+8）。 */
@@ -155,7 +214,7 @@ export function localDate(iso) {
 }
 
 /** 可以上傳的時機：該月已結束（含逾期後補傳、已上傳後更新）。 */
-export const canUploadNow = (key, today) => today >= availableFrom(key);
+export const canUploadNow = (key, today, kind = 'ticket') => isKindMonth(kind, key) && today >= availableFrom(key, kind);
 
 /** 從試算表的列（陣列的陣列）計算資料筆數：略過空白列，第一列視為表頭。 */
 export function countDataRows(rows) {
@@ -163,10 +222,13 @@ export function countDataRows(rows) {
   return Math.max(0, filled.length - 1);
 }
 
-/** 只接受 CSV、Excel、XML（圖片、PDF、Word 等一律不收；XML 為 2026-11-27 新增 #18）。 */
-export const TICKET_FILE_EXT = ['csv', 'xlsx', 'xls', 'xml'];
-export const TICKET_FILE_ACCEPT = '.csv,.xlsx,.xls,.xml,text/csv,text/xml,application/xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-export const isTicketFile = (name) => TICKET_FILE_EXT.includes(String(name ?? '').split('.').pop().toLowerCase()) && /\.[^.]+$/.test(name ?? '');
+/**
+ * 接受的檔案：票證依 TICP 規格只收 XML 或 ZIP（2026-11-30 確認 #44，原本的 CSV、Excel 不再收）；
+ * 派車單收 CSV、Excel（格式待確認）。圖片、PDF、Word 等一律不收。
+ */
+export const TICKET_FILE_EXT = FILE_KINDS.ticket.ext;
+export const TICKET_FILE_ACCEPT = FILE_KINDS.ticket.accept;
+export const isTicketFile = (name, kind = 'ticket') => kindOf(kind).ext.includes(String(name ?? '').split('.').pop().toLowerCase()) && /\.[^.]+$/.test(name ?? '');
 
 /** 一次上傳的檔案清單。舊紀錄只有單一 fileName／size／rows，轉成一個檔案。 */
 export const uploadFiles = (u) => (u?.files?.length ? u.files : u ? [{ fileName: u.fileName, size: u.size, rows: u.rows }] : []);

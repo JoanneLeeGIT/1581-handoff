@@ -14,7 +14,9 @@
 
 import { can } from './permissions.js';
 
-const ROLE_OF = { county: 'county', operator: 'operator' };
+// 系統管理者（#49）和縣府同屬檢核方：留言的 role 記成 county，另加 by: 'admin' 供畫面顯示 THI
+const ROLE_OF = { county: 'county', admin: 'county', operator: 'operator' };
+const byOf = (role) => (role === 'admin' ? { by: 'admin' } : {});
 
 export const REACTIONS = ['👍', '❤️', '✅', '👀', '🎉'];
 
@@ -48,7 +50,7 @@ export function parseMentions(text, names = []) {
 
 function newMessage({ text, author, role, now, attachments = [], replyTo = null, names = [] }) {
   return {
-    id: newId('m', now), kind: 'comment', text, author, role: ROLE_OF[role], at: now,
+    id: newId('m', now), kind: 'comment', text, author, role: ROLE_OF[role], ...byOf(role), at: now,
     mentions: parseMentions(text, names), attachments: attachments.map((a) => ({ ...a })), reactions: {}, replyTo,
   };
 }
@@ -132,7 +134,7 @@ export function setThreadStatus(report, threadId, status, { author, role, now })
       status,
       resolvedAt: status === 'resolved' ? now : null,
       resolvedBy: status === 'resolved' ? author : null,
-      messages: [...t.messages, { id: newId('m', now), kind, text: '', author, role: ROLE_OF[role], at: now }],
+      messages: [...t.messages, { id: newId('m', now), kind, text: '', author, role: ROLE_OF[role], ...byOf(role), at: now }],
     };
   });
 }

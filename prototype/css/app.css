@@ -466,3 +466,21 @@ table.hb-sheet td.is-km-unset input::placeholder { color: #9a6b00; font-size: 12
 .hb-cell.has-draft { position: relative; }
 .hb-cell.has-draft::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hb-info, #3f74cd); }
 .hb-draft-dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 6px; border-radius: 50%; background: var(--hb-info, #3f74cd); }
+
+/* 第三輪待確認（2026-11-30）
+   #49 系統管理者（THI）在任務留言板的頭像與標籤 */
+.hb-avatar.is-admin { background: linear-gradient(135deg, #6b8fa3, #35576a); }
+.hb-role.is-admin { background: var(--hb-st-notStarted-bg); color: var(--hb-text); }
+/* #51 派車單每季一次：非季末月沒有格子；業者端「要提供的資料」列 */
+.hb-cell.st-none { background: transparent; border-color: transparent; cursor: default; }
+.hb-cell.st-none:hover { border-color: transparent; }
+.hb-th-month.is-off { color: var(--hb-muted2); }
+.hb-op .hb-op-sub { white-space: normal; }
+/* #51 路線營運月報（業者名稱營運月報格式） */
+.rpt-line-desc { margin: 0 0 8px; }
+table.sheet-line th { white-space: normal; line-height: 1.3; }
+table.hb-sheet th.is-calc, table.hb-sheet td[data-calc] { background: var(--hb-sheet-sys); }
+table.sheet-line td.is-op input.hb-cellinput:not([data-type="text"]) { text-align: right; }
+/* #44 同名檔取代 */
+.tk-file-row.is-replaced { color: var(--hb-muted2); text-decoration: line-through; text-decoration-color: rgba(0, 0, 0, .25); }
+.tk-file-row.is-replaced .hb-tag { text-decoration: none; }

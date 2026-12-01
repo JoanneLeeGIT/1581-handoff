@@ -6,7 +6,7 @@ import { applyAction, canSaveDraft } from './status.js';
 import { addVersion } from './versions.js';
 import { can } from './permissions.js';
 import { createThread, replyThread, setThreadStatus, toggleReaction, resolveAll, openThreads, latestComment, migrateNotes } from './threads.js';
-import { isTicketFile, mergeFiles, needsTicket, afterUpload, applyTicketAction, deriveTicketReviews, reviewKey } from './ticket.js';
+import { isTicketFile, mergeFiles, kindOf, isKindMonth, afterUpload, applyTicketAction, deriveTicketReviews, reviewKey } from './ticket.js';
 import { expectedOperators } from './operators.js';
 
 const STATE_KEY = 'huabus-proto-state-v2'; // v2：業者與路線改用實際名稱，舊瀏覽器資料不沿用
@@ -18,6 +18,8 @@ function normalize(s) {
   if (s?.reports) s.reports = s.reports.map((r) => migrateNotes(r, { countyName: `${COUNTY_USER}（縣府）` }));
   // 票證檢核紀錄（2026-11-27 新增）：舊資料沒有時，有上傳的月份視為已完成
   if (s && !s.ticketReviews) s.ticketReviews = deriveTicketReviews(s.ticketUploads);
+  // 派車單資料（2026-11-30 新增，#51）
+  if (s) { s.dispatchUploads ??= []; s.dispatchReviews ??= {}; }
   return s;
 }
 
@@ -80,6 +82,10 @@ export async function initStore() {
           for (const [k, v] of Object.entries(seed.ticketReviews ?? {})) if (ids.has(k.split('|')[0])) state.ticketReviews[k] ??= v;
         } catch { /* 補不到就維持原樣 */ }
       }
+      // 第三輪待確認 #51（2026-11-30）：市民小巴併入太魯閣客運（刪除「示範市民小巴」）、公路客運改用路線月報格式、新增派車單資料
+      if (state.operators?.some((o) => o.id === 'op_demo_m1' || (o.type === 'highway' && !o.lineRoutes)) || !state.operators?.some((o) => o.lineRoutes?.some((r) => r.kind === 'minibus'))) {
+        try { migrateLineReports(state, await loadSeed()); } catch { /* 補不到就維持原樣 */ }
+      }
       persist();
       return state;
     }
@@ -87,6 +93,28 @@ export async function initStore() {
   state = normalize(await loadSeed());
   persist();
   return state;
+}
+
+/** #51 的舊資料轉換：拿掉示範市民小巴、公路客運與太魯閣客運的路線月報從示範資料補上。 */
+function migrateLineReports(st, seed) {
+  const gone = new Set(['op_demo_m1']);
+  const fresh = new Set(seed.operators.filter((o) => o.type === 'highway').map((o) => o.id));
+  st.operators = st.operators.filter((o) => !gone.has(o.id)).map((o) => {
+    const s = seed.operators.find((x) => x.id === o.id);
+    if (fresh.has(o.id) && s) return structuredClone(s);
+    return s?.lineRoutes ? { ...o, lineRoutes: structuredClone(s.lineRoutes) } : o;
+  });
+  st.reports = st.reports.filter((r) => !gone.has(r.operatorId) && !fresh.has(r.operatorId));
+  st.reports.push(...structuredClone(seed.reports.filter((r) => fresh.has(r.operatorId))));
+  for (const r of st.reports) {
+    const op = st.operators.find((o) => o.id === r.operatorId);
+    if (!op?.lineRoutes || fresh.has(op.id)) continue;
+    const line = seed.reports.find((x) => x.operatorId === r.operatorId && x.yearMonth === r.yearMonth)?.versions.at(-1)?.fields?.line;
+    if (line) for (const v of r.versions ?? []) if (v.fields && !v.fields.line) v.fields.line = structuredClone(line);
+  }
+  st.ticketUploads = (st.ticketUploads ?? []).filter((u) => !gone.has(u.operatorId));
+  st.ticketReviews = Object.fromEntries(Object.entries(st.ticketReviews ?? {}).filter(([k]) => !gone.has(k.split('|')[0])));
+  if (!st.dispatchUploads?.length) { st.dispatchUploads = structuredClone(seed.dispatchUploads ?? []); st.dispatchReviews = structuredClone(seed.dispatchReviews ?? {}); }
 }
 
 /** Re-read from storage (another tab may have written). Returns true if something changed. */
@@ -312,19 +340,25 @@ export function requestChange(operatorId, yearMonth, fields, reason, session) {
   return { ok: true, report: saveReport(operatorId, yearMonth, next) };
 }
 
-// ---- 票證資料（每月上傳檔案；幸福巴士暫不納入） ----
-export const getTicketUploads = () => state.ticketUploads ?? [];
+// ---- 票證資料（每月上傳檔案；幸福巴士暫不納入）、派車單資料（每季，#51） ----
+// kind：'ticket'（預設）或 'dispatch'。兩種資料的上傳紀錄、檢核紀錄分開存。
+const FK = { ticket: ['ticketUploads', 'ticketReviews'], dispatch: ['dispatchUploads', 'dispatchReviews'] };
+const fk = (kind) => FK[kind] ?? FK.ticket;
+export const getTicketUploads = (kind = 'ticket') => state[fk(kind)[0]] ?? [];
+const setUploads = (kind, list) => { state[fk(kind)[0]] = list; };
 
 /**
- * 業者上傳票證資料檔案（可一次多個檔案，算同一次上傳）。原型只記錄檔名、大小、資料筆數，不保存檔案內容。
+ * 業者上傳票證／派車單資料檔案（可一次多個檔案，算同一次上傳）。原型只記錄檔名、大小、資料筆數，不保存檔案內容。
  * files：[{ fileName, size, rows }]；紀錄上的 fileName／size／rows 是整批的合計，舊畫面照樣能用。
  */
-export function addTicketUpload(operatorId, month, { files, note, reason }, session) {
+export function addTicketUpload(operatorId, month, { files, note, reason }, session, kind = 'ticket') {
+  const k = kindOf(kind);
   if (!can(session.role, 'uploadTicket', { operatorId, ownOperatorId: session.operatorId })) return { ok: false, error: 'not allowed' };
-  if (!needsTicket(getOperator(operatorId))) return { ok: false, error: '幸福巴士暫不需提供票證資料' };
+  if (!k.needs(getOperator(operatorId))) return { ok: false, error: k.notRequired };
+  if (!isKindMonth(kind, month)) return { ok: false, error: `${k.label}每季上傳一次，請選季末月份` };
   if (!files?.length) return { ok: false, error: 'no files' };
-  if (files.some((f) => !isTicketFile(f.fileName))) return { ok: false, error: '只接受 CSV、Excel 或 XML 檔案' };
-  const review = getTicketReview(operatorId, month);
+  if (files.some((f) => !isTicketFile(f.fileName, kind))) return { ok: false, error: `只接受 ${k.extText}` };
+  const review = getTicketReview(operatorId, month, kind);
   const next = afterUpload(review, reason);
   if (!next.ok) return next;
   const m = mergeFiles(files);
@@ -332,59 +366,60 @@ export function addTicketUpload(operatorId, month, { files, note, reason }, sess
   const at = nowISO();
   const rec = { operatorId, month, fileName, size: m.size, rows: m.rows, files: m.files, note: note?.trim() || '', uploadedAt: at, uploadedBy: userName(session),
     ...(next.isChange ? { change: 'pending', reason: reason.trim() } : {}) };
-  state.ticketUploads = [...getTicketUploads(), rec];
+  setUploads(kind, [...getTicketUploads(kind), rec]);
   const count = `${m.files.length} 個檔案（${m.rows.toLocaleString('en-US')} 筆）`;
   saveTicketReview(operatorId, month, {
     ...(review ?? { comments: [] }),
     reviewState: next.reviewState,
     comments: [...(review?.comments ?? []), { kind: 'event', at, author: userName(session), role: session.role,
       text: next.isChange ? `申請變更：重新上傳 ${count}。原因：${reason.trim()}` : `上傳 ${count}` }],
-  });
+  }, kind);
   persist();
   return { ok: true, upload: rec };
 }
 
-/** 某業者某月的票證檢核紀錄：{ reviewState, comments: [{ kind:'comment'|'event', at, author, role, text }] }，沒有時為 null。 */
-export const getTicketReview = (operatorId, month) => state.ticketReviews?.[reviewKey(operatorId, month)] ?? null;
-function saveTicketReview(operatorId, month, review) {
-  state.ticketReviews = { ...(state.ticketReviews ?? {}), [reviewKey(operatorId, month)]: review };
+/** 某業者某月的檢核紀錄：{ reviewState, comments: [{ kind:'comment'|'event', at, author, role, text }] }，沒有時為 null。 */
+export const getTicketReview = (operatorId, month, kind = 'ticket') => state[fk(kind)[1]]?.[reviewKey(operatorId, month)] ?? null;
+function saveTicketReview(operatorId, month, review, kind = 'ticket') {
+  const key = fk(kind)[1];
+  state[key] = { ...(state[key] ?? {}), [reviewKey(operatorId, month)]: review };
 }
 
 const TICKET_EVENT = { markCompleted: '檢核完成', markNeedsUpdate: '標為待更新', approve: '同意變更', reject: '駁回變更（維持原資料）', reopen: '退回待更新' };
 
-/** 系統管理者檢核票證（完成、待更新、同意／駁回／退回變更）。message：留言（待更新、退回時必填）。 */
-export function ticketAction(operatorId, month, action, message, session) {
+/** 系統管理者檢核（完成、待更新、同意／駁回／退回變更）。message：留言（待更新、退回時必填）。 */
+export function ticketAction(operatorId, month, action, message, session, kind = 'ticket') {
   if (!can(session.role, 'reviewTicket')) return { ok: false, error: 'not allowed' };
-  const review = getTicketReview(operatorId, month) ?? { reviewState: 'reviewing', comments: [] };
+  const review = getTicketReview(operatorId, month, kind) ?? { reviewState: 'reviewing', comments: [] };
   const res = applyTicketAction(review, action, message);
   if (!res.ok) return res;
   // 同意：申請中的上傳成為正式資料；駁回／退回：申請中的上傳不採用，以原本的為準
   const decision = action === 'approve' ? 'approved' : action === 'reject' || action === 'reopen' ? 'rejected' : null;
   if (decision) {
-    state.ticketUploads = getTicketUploads().map((u) => (u.operatorId === operatorId && u.month === month && u.change === 'pending' ? { ...u, change: decision } : u));
+    setUploads(kind, getTicketUploads(kind).map((u) => (u.operatorId === operatorId && u.month === month && u.change === 'pending' ? { ...u, change: decision } : u)));
   }
   const at = nowISO();
   const comments = [...review.comments, { kind: 'event', at, author: userName(session), role: session.role, text: TICKET_EVENT[action] }];
   if (message?.trim()) comments.push({ kind: 'comment', at, author: userName(session), role: session.role, text: message.trim() });
-  saveTicketReview(operatorId, month, { ...review, reviewState: res.reviewState, comments });
+  saveTicketReview(operatorId, month, { ...review, reviewState: res.reviewState, comments }, kind);
   persist();
   return { ok: true };
 }
 
-/** 票證留言：業者（自己的）與縣府都可以留言。 */
-export function addTicketComment(operatorId, month, text, session) {
+/** 留言：業者（自己的）與系統管理者都可以留言。 */
+export function addTicketComment(operatorId, month, text, session, kind = 'ticket') {
   if (!can(session.role, 'commentTicket', { operatorId, ownOperatorId: session.operatorId })) return { ok: false, error: 'not allowed' };
   if (!text?.trim()) return { ok: false, error: '請輸入留言' };
-  const review = getTicketReview(operatorId, month) ?? { reviewState: null, comments: [] };
-  saveTicketReview(operatorId, month, { ...review, comments: [...review.comments, { kind: 'comment', at: nowISO(), author: userName(session), role: session.role, text: text.trim() }] });
+  const review = getTicketReview(operatorId, month, kind) ?? { reviewState: null, comments: [] };
+  saveTicketReview(operatorId, month, { ...review, comments: [...review.comments, { kind: 'comment', at: nowISO(), author: userName(session), role: session.role, text: text.trim() }] }, kind);
   persist();
   return { ok: true };
 }
 
 /** 系統管理者刪除某次上傳裡的一個檔案（整批都刪掉時，這次上傳紀錄也一起移除）。 */
-export function deleteTicketFile(operatorId, month, uploadedAt, fileName, session) {
+export function deleteTicketFile(operatorId, month, uploadedAt, fileName, session, kind = 'ticket') {
   if (!can(session.role, 'deleteTicketFile')) return { ok: false, error: 'not allowed' };
-  const list = [...getTicketUploads()];
+  const list = [...getTicketUploads(kind)];
   const i = list.findIndex((u) => u.operatorId === operatorId && u.month === month && u.uploadedAt === uploadedAt);
   if (i < 0) return { ok: false, error: '找不到這次上傳' };
   const u = list[i];
@@ -393,13 +428,13 @@ export function deleteTicketFile(operatorId, month, uploadedAt, fileName, sessio
     const m = mergeFiles(left);
     list[i] = { ...u, files: m.files, rows: m.rows, size: m.size, fileName: m.files.length > 1 ? `${m.files[0].fileName} 等 ${m.files.length} 個檔案` : m.files[0].fileName };
   } else list.splice(i, 1);
-  state.ticketUploads = list;
-  const review = getTicketReview(operatorId, month);
+  setUploads(kind, list);
+  const review = getTicketReview(operatorId, month, kind);
   if (review) {
     const comments = [...review.comments, { kind: 'event', at: nowISO(), author: userName(session), role: session.role, text: `刪除檔案 ${fileName}` }];
     // 檔案全部刪光：回到依日期判斷的狀態
     const any = list.some((x) => x.operatorId === operatorId && x.month === month);
-    saveTicketReview(operatorId, month, { ...review, reviewState: any ? review.reviewState : null, comments });
+    saveTicketReview(operatorId, month, { ...review, reviewState: any ? review.reviewState : null, comments }, kind);
   }
   persist();
   return { ok: true };

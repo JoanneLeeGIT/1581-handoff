@@ -58,8 +58,8 @@ function sortedOperators(session) {
 
 function noteCell(note, { session, opId, kind }) {
   if (!note) return '<div class="hb-note" role="cell"><span class="hb-note-text is-empty">—</span></div>';
-  // 業者與縣府都能在任務留言板回覆；唯讀單位只能檢視
-  const canEdit = session.role === 'county' || session.role === 'operator';
+  // 業者、縣府、系統管理者都能在任務留言板回覆；唯讀單位只能檢視
+  const canEdit = session.role !== 'readonly';
   const label = `${canEdit ? '回覆' : '檢視'}${kind === 'operator' ? '業者' : '縣府'}留言`;
   const text = plainText(note.text) || '—';
   const tip = `${note.yearMonth}｜${fmtDate(note.at)}｜${note.author}${note.threadStatus === 'resolved' ? '（已解決）' : ''}\n${text}`;
@@ -92,18 +92,7 @@ export function renderMatrix(root, { session, year, onYear }) {
   </div>`;
 
   const body = rows.map(({ op, notes }) => {
-    const cells = months.map(({ ym, m }) => {
-      const report = getReport(op.id, ym);
-      // 停駛後的月份不用提送（#36）：沒有資料時顯示「停駛」，不能點
-      const st = !report && !isActive(op, ym) ? 'inactive' : getStatus(report, ym, today);
-      const dest = st === 'inactive' ? null : routeFor(session, st);
-      // 還沒送出、已存草稿（#45）：狀態不變，格子右上角加小點
-      const hasDraft = Boolean(report?.draft) && !report.versions?.length;
-      const lastFile = hasDraft ? '已存草稿（尚未送出）' : plainText(latestComment(report, 'operator')?.text ?? '');
-      return `<button type="button" class="hb-cell st-${st}${dest ? '' : ' is-static'}${hasDraft ? ' has-draft' : ''}" role="cell"
-        data-op="${esc(op.id)}" data-ym="${ym}" data-m="${m}" data-st="${st}" data-dest="${dest ?? ''}" data-note="${esc(lastFile)}"
-        aria-label="${esc(op.name)} ${ym} ${STATUS_LABEL(st)}${hasDraft ? '（已存草稿）' : ''}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
-    }).join('');
+    const cells = months.map(({ ym, m }) => reportCell(session, op, ym, m, today)).join('');
     const sub = op.type === 'happybus' ? `<span class="hb-op-sub">幸福巴士 ${esc(op.happybusVersion)}</span>`
       : OPERATOR_TYPES[op.type] && op.type !== 'urban' ? `<span class="hb-op-sub">${esc(OPERATOR_TYPES[op.type].label)}</span>` : '';
     return `<div class="hb-grid hb-row" role="row">
@@ -146,7 +135,26 @@ export function renderMatrix(root, { session, year, onYear }) {
       renderMatrix(root, { session, year, onYear });
     };
   });
-  root.querySelectorAll('.hb-cell').forEach((b) => {
+  bindReportCells(root, session);
+}
+
+/** 營運月報的一格（總覽、業者端「應提供資料」共用）。rowLabel：無障礙名稱開頭（預設業者名稱）。 */
+export function reportCell(session, op, ym, m, today, { rowLabel } = {}) {
+  const report = getReport(op.id, ym);
+  // 停駛後的月份不用提送（#36）：沒有資料時顯示「停駛」，不能點
+  const st = !report && !isActive(op, ym) ? 'inactive' : getStatus(report, ym, today);
+  const dest = st === 'inactive' ? null : routeFor(session, st);
+  // 還沒送出、已存草稿（#45）：狀態不變，格子右上角加小點
+  const hasDraft = Boolean(report?.draft) && !report.versions?.length;
+  const lastFile = hasDraft ? '已存草稿（尚未送出）' : plainText(latestComment(report, 'operator')?.text ?? '');
+  return `<button type="button" class="hb-cell st-${st}${dest ? '' : ' is-static'}${hasDraft ? ' has-draft' : ''}" role="cell"
+    data-op="${esc(op.id)}" data-ym="${ym}" data-m="${m}" data-st="${st}" data-dest="${dest ?? ''}" data-note="${esc(lastFile)}"
+    aria-label="${esc(rowLabel ?? op.name)} ${ym} ${STATUS_LABEL(st)}${hasDraft ? '（已存草稿）' : ''}${dest ? '' : '（無可開啟的內容）'}" ${dest ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
+}
+
+/** 營運月報格子的點選與滑過提示。 */
+export function bindReportCells(root, session) {
+  root.querySelectorAll('.hb-cell[data-dest]').forEach((b) => {
     b.onclick = () => {
       if (!b.dataset.dest) return;
       location.href = `report.html?mode=${b.dataset.dest}&op=${encodeURIComponent(b.dataset.op)}&ym=${b.dataset.ym}`;
@@ -158,6 +166,8 @@ export function renderMatrix(root, { session, year, onYear }) {
     b.addEventListener('blur', hideCellTip);
   });
 }
+
+export { noteCell, monthsFrom, hideCellTip };
 
 /* 滑過月份格：上方深色泡泡（月份／狀態／最新業者留言），業者端可操作的狀態另在下方出現白色提示 */
 function showCellTip(cell, session) {

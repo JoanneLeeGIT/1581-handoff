@@ -7,6 +7,8 @@ export const SCHEDULE = {
   report: { monthsAfter: 1, openDay: 1, deadlineDay: 15 },
   // 票證資料：同營運月報；上架另依 ticket.js 的 publishMonth（每季於 2、5、8、11 月底）
   ticket: { monthsAfter: 1, openDay: 1, deadlineDay: 15 },
+  // 派車單資料（每季，2026-11-30 確認 #51）：資料月份為季末月（3、6、9、12 月），季後首月（1、4、7、10 月）1–15 日上傳
+  dispatch: { monthsAfter: 1, openDay: 1, deadlineDay: 15, quarterly: true },
 };
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -18,7 +20,7 @@ export function addMonths(ym, n) {
   return { year: Math.floor(i / 12), month: (i % 12) + 1 };
 }
 
-/** 填報期間：{ from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' }。kind：'report' | 'ticket' */
+/** 填報期間：{ from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' }。kind：'report' | 'ticket' | 'dispatch' */
 export function submitWindow(kind, ym) {
   const c = SCHEDULE[kind];
   const { year, month } = addMonths(ym, c.monthsAfter);
@@ -37,4 +39,4 @@ export function windowStatus(kind, ym, today) {
 export const slashDate = (d) => d.replaceAll('-', '/');
 
 /** 橫幅、說明用的文字：「每月 1–15 日」 */
-export const windowText = (kind) => `每月 ${SCHEDULE[kind].openDay}–${SCHEDULE[kind].deadlineDay} 日`;
+export const windowText = (kind) => `${SCHEDULE[kind].quarterly ? '每季首月（1、4、7、10 月）' : '每月 '}${SCHEDULE[kind].openDay}–${SCHEDULE[kind].deadlineDay} 日`;

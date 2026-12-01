@@ -27,8 +27,9 @@ export const threadToggle = (open) =>
   `<button type="button" class="hb-btn hb-btn-sm hb-btn-white" data-threads-toggle aria-expanded="${open}" aria-controls="threads">
     <i class="bi bi-chat-left-text"></i>任務留言<span class="hb-count" data-threads-count hidden>0</span></button>`;
 
-const ROLE_TAG = { county: '縣府', operator: '業者' };
-const avatar = (m) => `<span class="hb-avatar is-${m.role}" aria-hidden="true">${m.role === 'county' ? '縣' : '業'}</span>`;
+const ROLE_TAG = { county: '縣府', operator: '業者', admin: 'THI' };
+const who = (m) => (m.by === 'admin' ? 'admin' : m.role);
+const avatar = (m) => `<span class="hb-avatar is-${who(m)}" aria-hidden="true">${{ county: '縣', admin: 'T' }[who(m)] ?? '業'}</span>`;
 
 /**
  * host：面板容器；sheets：.report-sheets（加標記、點選格子用）。
@@ -97,7 +98,7 @@ export function mountThreadBoard({ host, sheets, operator, yearMonth, session, o
         </div>` : '';
     const mine = myName && m.mentions?.includes(myName);
     return `<li class="hb-thread-msg${mine ? ' is-mentioned' : ''}" id="msg-${esc(m.id)}">
-      <div class="hb-thread-meta">${avatar(m)}<b>${esc(m.author)}</b><span class="hb-role is-${m.role}">${ROLE_TAG[m.role] ?? ''}</span><time>${fmtDate(m.at)}</time>${actions}</div>
+      <div class="hb-thread-meta">${avatar(m)}<b>${esc(m.author)}</b><span class="hb-role is-${who(m)}">${ROLE_TAG[who(m)] ?? ''}</span><time>${fmtDate(m.at)}</time>${actions}</div>
       <div class="hb-thread-body">${quote}${m.text ? `<div class="hb-rich${full ? '' : ' is-clamped'}">${renderRich(m.text, m.mentions ?? [])}</div>` : ''}
         ${pills || picker ? `<div class="hb-reacts">${pills}${picker}</div>` : ''}</div>
     </li>`;
@@ -167,7 +168,7 @@ export function mountThreadBoard({ host, sheets, operator, yearMonth, session, o
       </div>
       ${st.picking ? `<div class="hb-pickhint"><i class="bi bi-cursor"></i><div>點選表格中要留言的格子或路線列<div class="hb-pickhint-alt">或 <button type="button" class="hb-linkbtn" id="thr-general">針對整份月報留言</button>・<button type="button" class="hb-linkbtn" id="thr-cancel">取消</button></div></div></div>` : ''}
       ${st.draft ? `<div id="thr-composer">${composerHtml({ draft: st.draft, top: draftTop, submitLabel: '送出留言',
-        placeholder: session.role === 'county' ? '說明需要業者確認或更正的地方，輸入 @ 可提及成員' : '說明這格的情況，輸入 @ 可提及縣府承辦' })}</div>` : ''}
+        placeholder: session.role !== 'operator' ? '說明需要業者確認或更正的地方，輸入 @ 可提及成員' : '說明這格的情況，輸入 @ 可提及縣府承辦' })}</div>` : ''}
       ${list.length ? `<ol class="hb-threads-list">${list.map(cardHtml).join('')}</ol>` : `<p class="hb-threads-empty">${empty}</p>`}`;
     sheets.classList.toggle('is-picking', st.picking);
     paintMarkers();

@@ -3,6 +3,10 @@
 import { reviewAction } from '../store.js';
 import { openThreads } from '../threads.js';
 import { STATUS } from '../status.js';
+import { can } from '../permissions.js';
+
+/** 檢核方：縣府與系統管理者（#49）。 */
+const isReviewer = (session) => can(session.role, 'markCompleted');
 import { toast, esc, fmtDate, msg } from './common.js';
 
 const KIND = { reviewing: 'info', needsUpdate: 'warn', completed: 'success', changeRequested: 'warn' };
@@ -10,7 +14,7 @@ const KIND = { reviewing: 'info', needsUpdate: 'warn', completed: 'success', cha
 function statusText(session, status, report, openCount) {
   const open = openCount ? `目前有 <strong>${openCount}</strong> 則未解決留言。` : '';
   const pending = report?.changeRequests?.find((c) => c.outcome === 'pending');
-  if (session.role === 'county') {
+  if (isReviewer(session)) {
     switch (status) {
       case 'reviewing': return `業者已送出第 ${report.currentVersion} 版，請檢核。有問題的格子可直接在表格上留言。${open}`;
       case 'needsUpdate': return `已退回「待更新」，等待業者更正後重新送出。${open}`;
@@ -37,7 +41,7 @@ function statusText(session, status, report, openCount) {
 
 /** 縣府可做的動作；confirm 表示按下後先在狀態列展開確認區。 */
 function actionsFor(session, status) {
-  if (session.role !== 'county') return [];
+  if (!isReviewer(session)) return [];
   if (status === 'reviewing') return [
     { act: 'markNeedsUpdate', label: '退回待更新', icon: 'bi-exclamation-circle', white: true },
     { act: 'markCompleted', label: '檢核完成', icon: 'bi-check-circle' },

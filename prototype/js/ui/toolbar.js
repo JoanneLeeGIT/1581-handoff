@@ -13,7 +13,7 @@ export function mountToolbar(el, onChange) {
       <label class="d-flex align-items-center gap-2">角色
         <select id="tb-role" class="form-select form-select-sm w-auto">
           ${opt('county', '縣府交通科（月報檢核）')}
-          ${opt('admin', '系統管理者 THI（票證檢核）')}
+          ${opt('admin', '系統管理者 THI（月報、票證檢核）')}
           ${opt('readonly', '唯讀單位（監理站／區研中心）')}
           <optgroup label="業者（僅自己單位）">
             ${getOperators().map((o) => opt(`operator:${o.id}`, `${o.name}${o.type === 'happybus' ? `（幸福巴士 ${o.happybusVersion}）` : o.type === 'urban' ? '' : `（${OPERATOR_TYPES[o.type]?.label ?? ''}）`}`)).join('')}

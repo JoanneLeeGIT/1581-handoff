@@ -11,6 +11,8 @@ import {
 import { esc, fmtNum, fmtInput, stripThousands, showModal } from './common.js';
 import { isDriverMonth } from '../drivers.js';
 import { driverSection, driverAnchorLabel, recomputeDrivers, collectDrivers, bindDriverInteractions } from './driverSheet.js';
+import { lineSection, recomputeLine, collectLine, lineAnchorLabel } from './lineSheet.js';
+import { isMotcOperator } from '../lineReport.js';
 
 export const MODE_LABEL = { fixed: '固定班次', reserved: '預約班次', both: '固定＋預約' };
 /** 舊名稱相容：其他模組仍可用 GROUP_LABEL。 */
@@ -55,6 +57,7 @@ export function anchorLabel(path) {
   if (head === 'vehicleDays') return '車輛情形｜行駛延日車數';
   if (head === 'vehicles') return '車輛情形';
   if (head === 'drivers') return driverAnchorLabel(path);
+  if (head === 'line') return lineAnchorLabel(a, b);
   return path;
 }
 
@@ -251,6 +254,11 @@ function keys(mode, diffCount, diffBase) {
  * 「填寫說明」列預設收合，由頁首的 .guide-toggle 按鈕切換（bindGuideToggle）。
  */
 export function renderReportSheets(operator, fields, { mode, changed, yearMonth, diffCount, diffBase, guideOpen = false, topBar = '', driverPrefill }) {
+  // 公路客運只填路線營運月報（業者名稱營運月報格式，#51）；有市民小巴路線的業者（太魯閣客運）另加一張同格式的表
+  const line = lineSection(operator, fields, { mode, changed, yearMonth });
+  if (!isMotcOperator(operator)) {
+    return `<div class="report-sheets ${guideOpen ? 'show-guide' : ''}">${topBar}${line.replace('</h2></div>', `</h2>${keys(mode, diffCount, diffBase)}</div>`)}</div>`;
+  }
   return `<div class="report-sheets ${guideOpen ? 'show-guide' : ''}">
     ${topBar}
     <section class="rpt-sec">
@@ -265,6 +273,7 @@ export function renderReportSheets(operator, fields, { mode, changed, yearMonth,
       ${vehicleSheet(operator, fields, { mode, changed })}
     </section>
     ${isDriverMonth(yearMonth) ? driverSection(operator, fields, { mode, changed, yearMonth, prefill: driverPrefill }) : ''}
+    ${line}
   </div>`;
 }
 
@@ -436,6 +445,7 @@ export function recompute(root, operator) {
     if (cell) cell.textContent = fmtNum(p.ok ? p.value : 0);
   });
   recomputeDrivers(root);
+  recomputeLine(root);
 }
 
 /** 驗證單一儲存格並標紅；回傳解析結果。 */
@@ -510,8 +520,10 @@ export function collectFields(root, operator, { draft = false } = {}) {
   });
   const { drivers, problems } = collectDrivers(root, validateInput, { draft });
   for (const x of problems) { messages.push(x.message); els.push(x.el); first ??= x.el; }
-  const out = { routes, routeNotes, vehicleDays, fuel, charter };
+  const out = isMotcOperator(operator) ? { routes, routeNotes, vehicleDays, fuel, charter } : {};
   if (drivers) out.drivers = drivers;
+  const line = collectLine(root, check);
+  if (line) out.line = line;
   return messages.length
     ? { ok: false, errors: messages.length, first, messages, els }
     : { ok: true, fields: out };
@@ -570,7 +582,7 @@ export function importShiftDetail(root, operator) {
 
 /** 填報進度：必填格（不含系統計算的延人公里；駕駛員概況只算有人數的平均值）已填幾格、有幾格錯誤。 */
 export function fillProgress(root) {
-  const cells = [...root.querySelectorAll('input.stat, input.drv[data-band="avg"]')].filter((el) => !el.readOnly);
+  const cells = [...root.querySelectorAll('input.stat, input.drv[data-band="avg"], input.line[data-required="true"]')].filter((el) => !el.readOnly);
   const unset = root.querySelectorAll('.hb-kmtoggle[data-source="unset"]:not(.km-all)').length;
   return {
     total: cells.length + unset,
@@ -687,14 +699,15 @@ export function bindSheetInteractions(root, operator, onChange, { prevKm = {}, p
   // 千分位：離開格子時加上（唯讀格與總計列也有），進入格子時拿掉，打字時不會跳動
   root.addEventListener('focusin', (e) => {
     const el = e.target;
-    if (el.matches('input.stat, input.vdays, input.fuel, input.charter') && !el.readOnly && el.value.includes(',')) {
+    if (el.matches('input.stat, input.vdays, input.fuel, input.charter, input.line:not([data-type="text"])') && !el.readOnly && el.value.includes(',')) {
       el.value = stripThousands(el.value);
       el.select();
     }
   });
   root.addEventListener('focusout', (e) => {
     const el = e.target;
-    if (!el.matches('input.stat, input.vdays, input.fuel, input.charter, input.drv')) return;
+    if (!el.matches('input.stat, input.vdays, input.fuel, input.charter, input.drv, input.line:not([data-type="text"])')) return;
+    if (el.matches('input.line') && el.dataset.required === 'false' && el.value.trim() === '') { el.classList.remove('is-invalid'); el.closest('td')?.classList.remove('is-error'); return; }
     const res = validateInput(el);
     if (res.ok && !el.matches('input.drv') && el.value.trim() !== '') el.value = fmtInput(res.value);
   });

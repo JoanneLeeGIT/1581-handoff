@@ -82,7 +82,7 @@ test('roles are enforced', () => {
   assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'readonly', c).ok, false);
   assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'operator', ctx({ yearMonth: '2026-10', today: '2026-11-03' })).ok, false);
   assert.equal(applyAction(null, 'submit', 'operator', { yearMonth: '2026-11', today: '2026-11-05', operatorId: 'op_b', ownOperatorId: OP }).ok, false);
-  assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'admin', c).ok, false, '系統管理者不檢核月報');
+  assert.equal(applyAction({ reviewState: 'reviewing' }, 'markCompleted', 'admin', c).ok, true, '系統管理者也可以檢核月報（#49）');
   assert.throws(() => applyAction(null, 'submit', 'nobody', c));
 });
 

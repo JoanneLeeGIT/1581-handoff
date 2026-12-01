@@ -9,6 +9,7 @@ import { renderFillPage } from './fillForm.js';
 import { renderViewPage } from './viewReport.js';
 import { openExportDialog, showUploadHelp } from './download.js';
 import { renderTicketMatrix, renderTicketLegend, renderTicketPage, showTicketHelp } from './ticketTab.js';
+import { renderMyTasks, dataRows } from './myTasks.js';
 import { renderOverview as renderTaskOverview, renderRole as renderTaskRole } from './monthlyTasks.js';
 import { ROLES, MANUAL, defaultRoleTab, visibleTabs, roleOperators } from '../monthlyTasks.js';
 import { qs, esc, toast, msg, backLink, showModal } from './common.js';
@@ -28,43 +29,56 @@ export async function initIndexPage() {
   let year = Number(getToday().slice(0, 4));
 
   const A = 'assets/figma/';
-  // 目前分頁：網址 #ticket 直接開票證資料（從票證內頁返回時用）
-  let tab = location.hash === '#ticket' ? 'ticket' : 'monthly';
+  // 目前分頁：網址 #ticket／#dispatch 直接開票證、派車單資料（從內頁返回時用）。業者固定是「要提供的資料」（#51）
+  const TABS = ['monthly', 'ticket', 'dispatch', 'mine'];
+  let tab = ['#ticket', '#dispatch'].includes(location.hash) ? location.hash.slice(1) : 'monthly';
 
   const render = () => {
     const session = getSession();
+    const isOp = session.role === 'operator';
+    if (isOp) tab = 'mine';
+    else if (tab === 'mine') tab = 'monthly';
     mountSidebar(document.getElementById('sidebar'));
     const onYear = (y) => { year = y; render(); };
     if (tab === 'monthly') {
       renderMatrix(document.getElementById('matrix'), { session, year, onYear });
       renderLegend(document.getElementById('legend'));
+    } else if (tab === 'mine') {
+      renderMyTasks(document.getElementById('mine'), { session, year, onYear });
+      renderLegend(document.getElementById('legend'));
     } else {
-      renderTicketMatrix(document.getElementById('ticket'), { session, year, onYear });
-      renderTicketLegend(document.getElementById('legend'), session);
+      renderTicketMatrix(document.getElementById(tab), { session, year, onYear, kind: tab });
+      renderTicketLegend(document.getElementById('legend'), session, tab);
     }
     document.querySelectorAll('.hb-tab').forEach((t) => {
       const on = t.dataset.tab === tab;
+      t.hidden = isOp ? t.dataset.tab !== 'mine' : t.dataset.tab === 'mine';
       t.classList.toggle('active', on);
       t.setAttribute('aria-selected', String(on));
     });
-    document.getElementById('tab-monthly').hidden = tab !== 'monthly';
-    document.getElementById('tab-ticket').hidden = tab !== 'ticket';
+    for (const id of TABS) document.getElementById(`tab-${id}`).hidden = tab !== id;
 
-    // 業者也要上傳票證資料，所以所有角色都有分頁（幸福巴士業者看到「暫不需提供」）；按鈕放在分頁列右側
+    // 按鈕放在分頁列右側。業者的「要提供的資料」：每種資料各一個說明按鈕
     const actions = document.getElementById('actions-tab');
-    const help = `<button type="button" class="hb-btn" id="act-help"><span class="hb-ic-msg"><img src="${A}ic-message.svg" width="16.9551" height="17" alt=""></span>${tab === 'ticket' ? '上傳說明' : '填報說明'}</button>`;
-    const canExport = can(session.role, 'export') || (session.role === 'operator' && can('operator', 'exportOwn', { operatorId: session.operatorId, ownOperatorId: session.operatorId }));
-    const exportBtn = tab === 'monthly' && canExport
+    const helpBtn = (id, text) => `<button type="button" class="hb-btn" data-help="${id}"><span class="hb-ic-msg"><img src="${A}ic-message.svg" width="16.9551" height="17" alt=""></span>${text}</button>`;
+    const HELP_TEXT = { report: '填報說明', ticket: '票證上傳說明', dispatch: '派車單上傳說明' };
+    const helps = tab === 'mine'
+      ? dataRows(getOperator(session.operatorId)).map((r) => helpBtn(r.kind, HELP_TEXT[r.kind])).join('')
+      : helpBtn(tab === 'monthly' ? 'report' : tab, tab === 'monthly' ? '填報說明' : '上傳說明');
+    const canExport = can(session.role, 'export') || (isOp && can('operator', 'exportOwn', { operatorId: session.operatorId, ownOperatorId: session.operatorId }));
+    const exportBtn = (tab === 'monthly' || tab === 'mine') && canExport
       ? `<button type="button" class="hb-btn" id="act-export"><img src="${A}ic-download.svg" width="24" height="24" alt="">匯出</button>` : '';
-    actions.innerHTML = help + exportBtn;
-    actions.querySelector('#act-help').onclick = tab === 'ticket' ? () => showTicketHelp(showModal) : showUploadHelp;
+    actions.innerHTML = helps + exportBtn;
+    actions.querySelectorAll('[data-help]').forEach((b) => {
+      b.onclick = () => (b.dataset.help === 'report' ? showUploadHelp() : showTicketHelp(showModal, b.dataset.help));
+    });
     actions.querySelector('#act-export')?.addEventListener('click', openExportDialog);
   };
 
   document.querySelectorAll('.hb-tab').forEach((t) => {
     t.onclick = () => {
       tab = t.dataset.tab;
-      history.replaceState(null, '', tab === 'ticket' ? '#ticket' : location.pathname + location.search);
+      history.replaceState(null, '', tab === 'ticket' || tab === 'dispatch' ? `#${tab}` : location.pathname + location.search);
       render();
     };
   });
@@ -154,7 +168,7 @@ export async function initReportPage() {
       return;
     }
     const session = getSession();
-    if (mode === 'ticket') { renderTicketPage(root, { operator, month: yearMonth, session }); return; }
+    if (mode === 'ticket') { renderTicketPage(root, { operator, month: yearMonth, session, kind: qs('kind') === 'dispatch' ? 'dispatch' : 'ticket' }); return; }
     const ctx ={ operator, yearMonth, session, report: getReport(operatorId, yearMonth) };
     if (mode === 'fill') renderFillPage(root, ctx);
     else renderViewPage(root, ctx);

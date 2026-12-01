@@ -9,7 +9,9 @@ test('four roles exist', () => {
 
 test('票證由系統管理者（THI）檢核、刪檔，縣府只檢視（#43）', () => {
   for (const a of ['view', 'export', 'reviewTicket', 'deleteTicketFile', 'commentTicket']) assert.equal(can('admin', a), true, a);
-  for (const a of ['markCompleted', 'markNeedsUpdate', 'editData', 'submit', 'uploadTicket', 'comment']) assert.equal(can('admin', a), false, a);
+  // #49：系統管理者也檢核月報、處理變更申請；直接改業者數字仍只有縣府
+  for (const a of ['markCompleted', 'markNeedsUpdate', 'reopen', 'reject', 'approve', 'comment', 'resolveThread']) assert.equal(can('admin', a), true, a);
+  for (const a of ['editData', 'submit', 'uploadTicket']) assert.equal(can('admin', a), false, a);
   for (const a of ['reviewTicket', 'deleteTicketFile', 'commentTicket']) assert.equal(can('county', a), false, a);
   const own = { operatorId: 'a', ownOperatorId: 'a' };
   assert.equal(can('operator', 'commentTicket', own), true);

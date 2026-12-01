@@ -1,9 +1,13 @@
 // 匯出（FR-011、FR-031）：可選資料月份區間、複選表格；縣府匯出全部業者，業者只能匯出自己的資料（2026-11-27 確認 #13）。
 // 業者別與駕駛員概況用 ExcelJS 套交通部格式空白表（assets/templates/）；路線別照縣府自行彙整的版面直接畫（#12）。
 // 同一種表格的多個月份放在同一個 Excel、每個月一張工作表（2026-11-30 確認 #46）；選了多種表格時打包成一個 zip（JSZip）。
-// 匯出已送出（檢核中、待更新、已完成）的月報，申請變更中的不匯出（#45、#13）。函式庫都從 CDN 載入（版本固定在 index.html）。
+// 業者匯出已送出（檢核中、待更新、已完成）的月報；縣府、系統管理者、唯讀單位預設只匯出已完成，可勾選一併匯出檢核中、待更新（#50）。
+// 申請變更中的月份以申請前的版本為準（#45、#13）。公路客運不列入交通部市區汽車客運的表，另有「路線營運月報」（#51）。
+// 函式庫都從 CDN 載入（版本固定在 index.html）。
 import { driverEntries, missingOperators, isExportable } from '../export.js';
-import { TEMPLATES, operatorWorkbook, driverWorkbook, routeWorkbook, combineWorkbooks } from '../exportXlsx.js';
+import { TEMPLATES, operatorWorkbook, driverWorkbook, routeWorkbook, combineWorkbooks, lineWorkbook } from '../exportXlsx.js';
+import { buildLineRows, isMotcOperator } from '../lineReport.js';
+import { getOfficialVersion } from '../versions.js';
 import { isDriverMonth, driverRefRocYear } from '../drivers.js';
 import { rocStatPeriod } from '../reportLayout.js';
 import { expectedOperators } from '../operators.js';
@@ -17,7 +21,14 @@ const KINDS = [
   { id: 'route', label: '路線別：花蓮縣市區汽車客運業營運概況（路線別）' },
   { id: 'age', label: '駕駛員概況－按年齡及性別分（年報，表號 20621-01-21-2，只有 1 月）', jan: true },
   { id: 'seniority', label: '駕駛員概況－按年資及性別分（年報，表號 20621-01-22-2，只有 1 月）', jan: true },
+  { id: 'line', label: '路線營運月報：公路客運、市民小巴（業者名稱營運月報格式）', line: true },
 ];
+/** 交通部市區汽車客運的表（業者別、路線別、駕駛員概況）只列市區客運、幸福巴士（公路客運不列，#51）。 */
+const isMotcKind = (k) => !KINDS.find((x) => x.id === k)?.line;
+const hasLine = (op) => Boolean(op?.lineRoutes?.length);
+
+/** 縣府端預設只匯出已完成（#50）：其他狀態的月報當作沒有資料（在業者別、駕駛員概況以 0 列出並提醒）。 */
+const onlyCompleted = (entries) => entries.map((e) => (e.report?.reviewState === 'completed' ? e : { ...e, report: null }));
 const isJan = (k) => Boolean(KINDS.find((x) => x.id === k)?.jan);
 
 async function templateBuffer(kind) {
@@ -60,6 +71,8 @@ export function openExportDialog() {
   if (!months.length) { toast('目前沒有任何月報資料', 'warning'); return; }
   const session = getSession();
   const own = session.role === 'operator' ? getOperator(session.operatorId) : null;
+  // 業者只看得到自己要填的表：公路客運只有路線營運月報；沒有市民小巴路線的業者沒有路線營運月報
+  const kindList = KINDS.filter((k) => !own || (isMotcKind(k.id) ? isMotcOperator(own) : hasLine(own)));
   const monthOpts = (sel) => months.map((m) => `<option${m === sel ? ' selected' : ''}>${m}</option>`).join('');
   const el = showModal({
     title: own ? `匯出 ${esc(own.name)} 的營運概況` : '匯出營運概況',
@@ -71,11 +84,13 @@ export function openExportDialog() {
           <select id="ex-to" class="hb-select" aria-label="結束月份">${monthOpts(months[0])}</select>
         </div></div>
       <fieldset class="mb-3"><legend class="form-label fs-6">表格（可複選）</legend>
-        ${KINDS.map((k, i) => `<div class="form-check"><input class="form-check-input ex-kind" type="checkbox" id="ex-k-${k.id}" value="${k.id}"${i === 0 ? ' checked' : ''}>
+        ${kindList.map((k, i) => `<div class="form-check"><input class="form-check-input ex-kind" type="checkbox" id="ex-k-${k.id}" value="${k.id}"${i === 0 ? ' checked' : ''}>
           <label class="form-check-label" for="ex-k-${k.id}">${esc(k.label)}</label></div>`).join('')}
       </fieldset>
+      ${own ? '' : `<div class="mb-3 form-check"><input class="form-check-input" type="checkbox" id="ex-pending">
+        <label class="form-check-label" for="ex-pending">一併匯出檢核中、待更新的月份<span class="d-block small text-muted">預設只匯出已完成。檢核中、待更新的數字還沒檢核完，之後可能會改。</span></label></div>`}
       ${own ? '' : `<div class="mb-3" id="ex-op-wrap" hidden><label class="form-label" for="ex-operator">業者（路線別）</label>
-        <select id="ex-operator" class="hb-select"><option value="">全部業者</option>${getOperators().map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select></div>`}
+        <select id="ex-operator" class="hb-select"><option value="">全部業者</option>${getOperators().filter(isMotcOperator).map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select></div>`}
       <div class="small text-muted" id="ex-hint" aria-live="polite"></div>
       <div id="ex-result" class="mt-2" aria-live="polite"></div>`,
     footer: '<button class="btn btn-primary" id="ex-go"><i class="bi bi-download"></i> 匯出</button>',
@@ -97,13 +112,15 @@ export function openExportDialog() {
       parts.push(jan.length ? `駕駛員概況取自 ${jan.map((m) => `${m}（${driverRefRocYear(m)} 年底）`).join('、')}` : '區間內沒有 1 月，不會產生駕駛員概況');
     }
     parts.push(n ? `${n} 個 Excel（每個月份一張工作表）${n > 1 ? '，打包成一個 zip' : ''}` : '沒有可產生的檔案');
-    parts.push('匯出已送出的月報（檢核中、待更新、已完成），申請變更中的月份不匯出');
+    parts.push(own || $('#ex-pending')?.checked ? '匯出已送出的月報（檢核中、待更新、已完成）' : '只匯出已完成的月報');
+    if (ks.some(isMotcKind) && ks.includes('line')) parts.push('公路客運只在路線營運月報');
     $('#ex-hint').textContent = `${parts.join('；')}。`;
     $('#ex-go').disabled = !n;
   };
   el.querySelectorAll('.ex-kind').forEach((c) => c.addEventListener('change', sync));
   $('#ex-from').addEventListener('change', sync);
   $('#ex-to').addEventListener('change', sync);
+  $('#ex-pending')?.addEventListener('change', sync);
   sync();
 
   const go = $('#ex-go');
@@ -112,6 +129,9 @@ export function openExportDialog() {
     const ms = range();
     const ks = kinds();
     const routeOp = own?.id ?? ($('#ex-operator')?.value || undefined);
+    const pendingToo = Boolean(own) || Boolean($('#ex-pending')?.checked);
+    const lineRows = [];
+    const lineMonths = [];
     go.disabled = true;
     $('#ex-result').innerHTML = '';
     try {
@@ -126,12 +146,17 @@ export function openExportDialog() {
       const routeWb = new ExcelJS.Workbook();
       const routeMonths = [];
       for (const ym of ms) {
-        let entries = exportEntries(ym);
-        let expected = expectedOperators(getOperators(), ym);
-        if (own) {
-          entries = entries.filter((e) => e.operator.id === own.id);
-          expected = expected.filter((o) => o.id === own.id);
+        let all = exportEntries(ym);
+        if (own) all = all.filter((e) => e.operator.id === own.id);
+        if (!pendingToo) all = onlyCompleted(all);
+        // 路線營運月報：公路客運＋有市民小巴路線的業者，各月份依序接在同一張表
+        if (ks.includes('line')) {
+          const rows = buildLineRows(all.filter((e) => hasLine(e.operator) && isExportable(e.report, ym)).map((e) => ({ operator: e.operator, version: getOfficialVersion(e.report) })), ym);
+          if (rows.length) { lineRows.push(...rows); lineMonths.push(ym); }
         }
+        const entries = all.filter((e) => isMotcOperator(e.operator));
+        let expected = expectedOperators(getOperators(), ym).filter(isMotcOperator);
+        if (own) expected = expected.filter((o) => o.id === own.id);
         const done = entries.filter((e) => isExportable(e.report, ym)).length;
         const lack = missingOperators(entries, ym, expected);
         if (done && lack.length && (ks.includes('operator') || (isDriverMonth(ym) && ks.some(isJan)))) {
@@ -139,6 +164,7 @@ export function openExportDialog() {
         }
         const roc = rocStatPeriod(ym);
         for (const k of ks) {
+          if (k === 'line') continue;
           if (k === 'operator') {
             if (!done) continue;
             const res = await operatorWorkbook(ExcelJS, await buf('operator'), entries, ym, today, expected);
@@ -166,20 +192,25 @@ export function openExportDialog() {
       if (routeMonths.length) {
         files.push({ name: `${span(routeMonths)}_花蓮縣市區汽車客運業營運概況(路線別)${routeOp ? `_${routeOpName}` : ''}.xlsx`, wb: routeWb });
       }
+      if (lineRows.length) {
+        const ym = (m) => `${Number(m.slice(0, 4)) - 1911}${m.slice(5)}`;
+        const period = lineMonths.length > 1 ? `${ym(lineMonths[0])}-${ym(lineMonths.at(-1))}` : ym(lineMonths[0]);
+        files.push({ name: `${own ? own.name : '公路客運及市民小巴'}營運月報_${period}.xlsx`, wb: lineWorkbook(window.ExcelJS, lineRows, { sheetName: period }).wb });
+      }
       for (const k of ['age', 'seniority']) {
         if (!parts[k].length) continue;
         const years = parts[k].map((p) => driverRefRocYear(p.ym));
         const y = years.length > 1 ? `${years[0]}-${years.at(-1)}` : years[0];
         files.push({ name: `${y}年底_${TEMPLATES[k].title}${suffix}.xlsx`, wb: combineWorkbooks(ExcelJS, parts[k]) });
       }
-      if (!files.length) { toast('選擇的月份沒有已送出的月報可匯出', 'warning'); return; }
+      if (!files.length) { toast(pendingToo ? '選擇的月份沒有已送出的月報可匯出' : '選擇的月份沒有已完成的月報可匯出（可勾選一併匯出檢核中、待更新）', 'warning'); return; }
       const first = rocStatPeriod(ms[0]);
       const last = rocStatPeriod(ms.at(-1));
       const name = await saveFiles(files, `${first}${first === last ? '' : `-${last}`}_花蓮縣營運概況匯出${own ? `_${own.name}` : ''}.zip`);
       toast(`已匯出 ${name}`);
       if (missing.length) {
         // 應填報但還沒有已完成月報的業者，在業者別與駕駛員概況以 0 列出（#36）
-        $('#ex-result').innerHTML = `<div class="hb-msg hb-msg-warn"><i class="bi bi-bell"></i><div class="hb-msg-body">已匯出。下列業者該月還沒有已送出的月報（或申請變更中），在業者別與駕駛員概況中數字以 0 列出：<ul class="mb-0">${missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>`;
+        $('#ex-result').innerHTML = `<div class="hb-msg hb-msg-warn"><i class="bi bi-bell"></i><div class="hb-msg-body">已匯出。下列業者該月還沒有${pendingToo ? '已送出' : '已完成'}的月報，在業者別與駕駛員概況中數字以 0 列出：<ul class="mb-0">${missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>`;
       } else el.hide();
     } catch (err) {
       toast(`匯出失敗：${err.message}`, 'danger');

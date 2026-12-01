@@ -15,7 +15,8 @@
     <aside id="sidebar"></aside>
     <main id="main" class="hb-main">
       <section class="hb-card">
-        <!-- 標題獨立一列，下方是分頁＋按鈕（業者也要上傳票證資料，所有角色都有分頁） -->
+        <!-- 標題獨立一列，下方是分頁＋按鈕。縣府、系統管理者、唯讀單位：營運月報／票證資料／派車單資料三個分頁；
+             業者：一個「要提供的資料」分頁，列表一列一種資料（2026-11-30 確認 #51） -->
         <div class="hb-titlebar">
           <h1 class="hb-title">月報及票證資料上傳區</h1>
         </div>
@@ -23,6 +24,8 @@
           <div class="hb-tabs" role="tablist">
             <button class="hb-tab active" role="tab" aria-selected="true" data-tab="monthly">營運月報</button>
             <button class="hb-tab" role="tab" aria-selected="false" data-tab="ticket">票證資料</button>
+            <button class="hb-tab" role="tab" aria-selected="false" data-tab="dispatch">派車單資料</button>
+            <button class="hb-tab" role="tab" aria-selected="false" data-tab="mine" hidden>要提供的資料</button>
           </div>
           <div class="hb-actions" id="actions-tab"></div>
         </div>
@@ -32,6 +35,12 @@
           </div>
           <div id="tab-ticket" hidden>
             <div id="ticket"></div>
+          </div>
+          <div id="tab-dispatch" hidden>
+            <div id="dispatch"></div>
+          </div>
+          <div id="tab-mine" hidden>
+            <div id="mine"></div>
           </div>
           <div class="hb-legend" id="legend"></div>
         </div>
