@@ -9,6 +9,7 @@ import { kmSettingsOf } from '../passengerKm.js';
 import { isDriverMonth, previousDriverMonth, driverRefRocYear } from '../drivers.js';
 import { esc, statusBadge, toast, msg, backLink, fmtDate } from './common.js';
 import { mountThreadBoard, threadPanelOpen, threadToggle } from './threadBoard.js';
+import { bindLineImport } from './lineSheet.js';
 import { renderReportSheets, bindGuideToggle, bindSheetInteractions, recompute, collectFields, importShiftDetail, fillProgress, promptKmChoice } from './fields.js';
 const FILLABLE = ['open', 'overdue', 'needsUpdate', 'reviewing'];
 /** 已完成／申請變更中的月份：業者直接修改，送出即成為變更申請（新版本）。 */
@@ -119,6 +120,7 @@ export function renderFillPage(root, { operator, yearMonth, session, report }) {
   window.addEventListener('beforeunload', onBeforeUnload);
 
   bindGuideToggle(root);
+  bindLineImport(root, operator, yearMonth, { toast });
   if (hasBoard) {
     const board = mountThreadBoard({
       host: root.querySelector('#threads'), sheets: root.querySelector('.report-sheets'), operator, yearMonth, session,

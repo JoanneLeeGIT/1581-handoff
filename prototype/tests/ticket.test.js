@@ -64,8 +64,8 @@ test('票證只收 TICP 的 XML、ZIP（#44）；派車單收 CSV、Excel（#51�
   const { isTicketFile } = await import('../js/ticket.js');
   for (const n of ['ticp.XML', '202510_ic_HUA_0901_01.zip']) assert.equal(isTicketFile(n), true, n);
   for (const n of ['a.csv', 'B.XLSX', 'a.pdf', 'a.png', 'csv', 'a.xml.pdf', '', undefined]) assert.equal(isTicketFile(n), false, String(n));
-  for (const n of ['a.csv', 'B.XLSX', '派車單.xls']) assert.equal(isTicketFile(n, 'dispatch'), true, n);
-  for (const n of ['a.xml', 'a.zip', 'a.pdf']) assert.equal(isTicketFile(n, 'dispatch'), false, n);
+  for (const n of ['a.csv', 'B.XLSX', '派車單.xls', '派車單明細.xml']) assert.equal(isTicketFile(n, 'dispatch'), true, n);
+  for (const n of ['a.zip', 'a.pdf']) assert.equal(isTicketFile(n, 'dispatch'), false, n);
 });
 
 test('multi-file upload: totals, dedupe by name, old single-file records', async () => {
@@ -139,6 +139,18 @@ test('派車單：每季一次，格子在季末月；季後首月 1–15 日上
   assert.equal(quarterLabel('2026-09'), '2026 年第 3 季');
   assert.equal(needsDispatch({ type: 'happybus', happybusVersion: '2.0' }), true);
   assert.equal(needsDispatch({ type: 'happybus', happybusVersion: '1.0' }), false);
-  assert.equal(needsDispatch({ type: 'urban', lineRoutes: [{ kind: 'minibus' }] }), true, '太魯閣客運（市民小巴）');
+  assert.equal(needsDispatch({ type: 'minibus', parentId: 'u5' }), true, '太魯閣客運（市民小巴）（#52）');
+  assert.equal(needsDispatch({ type: 'urban' }), false);
   assert.equal(needsDispatch({ type: 'highway', lineRoutes: [{ kind: 'highway' }] }), false);
+});
+
+test('派車單欄位檢查（#53）：依表頭判斷派車單或派車單明細，英文或中文表頭都可以', async () => {
+  const { checkDispatchHeader, DISPATCH_TABLES, needsTicket } = await import('../js/ticket.js');
+  assert.deepEqual(checkDispatchHeader(DISPATCH_TABLES.order.fields), { ok: true, table: 'order', missing: [] });
+  assert.equal(checkDispatchHeader(DISPATCH_TABLES.order.zh).table, 'order');
+  assert.equal(checkDispatchHeader(DISPATCH_TABLES.detail.fields.map((f) => f.toLowerCase())).table, 'detail');
+  const bad = checkDispatchHeader(['TAKE_DATE', 'OPERATOR', 'SENDORDER_ID']);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.missing.includes('CAR_NUMBER'));
+  assert.equal(needsTicket({ type: 'minibus' }), false, '市民小巴的票證在太魯閣客運的 TICP 檔裡');
 });

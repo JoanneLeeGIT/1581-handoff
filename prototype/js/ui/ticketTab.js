@@ -5,7 +5,7 @@ import {
   TICKET_STATUS, kindOf, isKindMonth, quarterLabel, monthLabel, dueMonth, dueWindow, publishMonth,
   uploadsFor, getTicketStatus, isLate, canUploadNow, countDataRows,
   isTicketFile, uploadFiles, mergeFiles, effectiveFiles, isReplaced,
-  TICKET_ACTIONS, officialUpload, TICP_FIELDS, checkTicpHeader, checkTicpName, readXmlRecords,
+  TICKET_ACTIONS, officialUpload, TICP_FIELDS, checkTicpHeader, checkTicpName, readXmlRecords, checkDispatchHeader, DISPATCH_TABLES,
 } from '../ticket.js';
 import { getTicketUploads, addTicketUpload, getTicketReview, ticketAction, addTicketComment, deleteTicketFile } from '../store.js';
 import { can } from '../permissions.js';
@@ -47,6 +47,20 @@ export function fileCell(op, ym, today, kind = 'ticket', { rowLabel } = {}) {
     aria-label="${esc(label)}" title="${esc(label)}" ${open ? '' : 'aria-disabled="true"'}>${statusGlyph(st)}</button>`;
 }
 
+/**
+ * 一列的月份格子。每季一次的資料（派車單）一季一格、橫跨該季的 3 個月份（#54 備註：避免誤會只要交 3、6、9、12 月）。
+ */
+export function fileCells(op, months, today, kind = 'ticket', opts = {}) {
+  if (!kindOf(kind).quarterly) return months.map(({ ym }) => fileCell(op, ym, today, kind, opts)).join('');
+  const qEnd = (ym) => { const y = Number(ym.slice(0, 4)); const m = Number(ym.slice(5)); return `${y}-${pad(Math.ceil(m / 3) * 3)}`; };
+  const groups = [];
+  for (const { ym } of months) {
+    const q = qEnd(ym);
+    if (groups.at(-1)?.q === q) groups.at(-1).n += 1; else groups.push({ q, n: 1 });
+  }
+  return groups.map(({ q, n }) => fileCell(op, q, today, kind, opts).replace('class="hb-cell ', `style="grid-column:span ${n}" class="hb-cell is-span `)).join('');
+}
+
 /** 最新一次上傳的摘要（總覽最後一欄）。 */
 export function newestText(op, kind = 'ticket') {
   const newest = getTicketUploads(kind).filter((u) => u.operatorId === op.id).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))[0];
@@ -57,7 +71,7 @@ export function newestText(op, kind = 'ticket') {
 
 const BANNER = {
   ticket: () => `${windowText('ticket')}上傳上個月的票證資料，${SCHEDULE.ticket.deadlineDay + 1} 日起顯示逾期。資料每季上架一次，於 2、5、8、11 月底上架上一季。月份為資料所屬月份`,
-  dispatch: () => `${windowText('dispatch')}上傳上一季的派車單資料，${SCHEDULE.dispatch.deadlineDay + 1} 日起顯示逾期。資料於上傳月的次月底上架。格子在每季最後一個月（3、6、9、12 月）`,
+  dispatch: () => `${windowText('dispatch')}上傳上一季的派車單資料，${SCHEDULE.dispatch.deadlineDay + 1} 日起顯示逾期。資料於上傳月的次月底上架。一季一格，橫跨該季的 3 個月份`,
 };
 
 export function renderTicketMatrix(root, { session, year, onYear, kind = 'ticket' }) {
@@ -76,13 +90,13 @@ export function renderTicketMatrix(root, { session, year, onYear, kind = 'ticket
 
   const head = `<div class="hb-grid hb-grid-t hb-head" role="row">
     <div class="hb-th hb-th-op" role="columnheader">營運業者</div>
-    ${months.map((x) => `<div class="hb-th hb-th-month${isKindMonth(kind, x.ym) ? '' : ' is-off'}" role="columnheader">${x.m}月</div>`).join('')}
+    ${months.map((x) => `<div class="hb-th hb-th-month" role="columnheader">${x.m}月</div>`).join('')}
     <div class="hb-th hb-th-op" role="columnheader">最新上傳</div>
   </div>`;
 
   const body = kindOperators(session, kind).map((op) => `<div class="hb-grid hb-grid-t hb-row" role="row">
       <div class="hb-op" role="rowheader"><span class="hb-op-name">${esc(op.name)}</span></div>
-      ${months.map(({ ym }) => fileCell(op, ym, today, kind)).join('')}
+      ${fileCells(op, months, today, kind)}
       <div class="hb-note" role="cell">${newestText(op, kind)}</div>
     </div>`).join('');
 
@@ -136,9 +150,10 @@ const HELP = {
       <li>資料<strong>每季上架一次</strong>，於 2、5、8、11 月底上架上一季資料（第 1 季 → 5 月底、第 2 季 → 8 月底、第 3 季 → 11 月底、第 4 季 → 隔年 2 月底）。</li>
       <li>幸福巴士暫不需提供票證資料。</li></ul>`,
   dispatch: () => `<ul>
-      <li>派車單資料由<strong>幸福巴士 2.0 與市民小巴（太魯閣客運）</strong>提供，<strong>每季上傳一次</strong>檔案，不需線上填報。</li>
+      <li>派車單資料由<strong>幸福巴士 2.0 與市民小巴（太魯閣客運（市民小巴））</strong>提供，<strong>每季上傳一次</strong>檔案，不需線上填報。</li>
       <li>每季首月（1、4、7、10 月）<strong>1–15 日</strong>上傳上一季的資料（例：第 3 季資料於 10/1–10/15 上傳），16 日起顯示「逾期未繳」，仍可補傳。資料於上傳月的次月底上架。</li>
-      <li>接受 CSV、Excel（.csv、.xlsx、.xls），可一次上傳多個檔案；系統會讀取每個檔案計算資料筆數（第一列視為表頭）。同名的檔案再上傳會取代舊檔。</li>
+      <li>每季要上傳兩種檔案：<strong>派車單</strong>（每個班次一筆：${DISPATCH_TABLES.order.fields.join('、')}）與<strong>派車單明細</strong>（每張預約單一筆，以派車單號 SENDORDER_ID 對照派車單；乘客姓名請去個資化，例：王O明）。</li>
+      <li>接受 CSV、Excel、XML（.csv、.xlsx、.xls、.xml），可一次上傳多個檔案；系統會讀取每個檔案計算資料筆數，並依表頭檢查是哪一種、欄位是否齊全。同名的檔案再上傳會取代舊檔。</li>
       <li>上傳後由系統管理者檢核；已完成的季別再上傳會成為申請變更。</li></ul>`,
 };
 
@@ -182,6 +197,7 @@ async function readTicketFile(file, kind, month) {
   } else {
     ({ rows, header } = await readSheet(await file.arrayBuffer()));
   }
+  if (k.dispatchCheck) return { rows, ticp: checkDispatchHeader(header) };
   if (!k.ticp) return { rows, ticp: null };
   const name = checkTicpName(file.name, month);
   return { rows, ticp: { ...checkTicpHeader(header), nameError: name.ok ? '' : name.error } };
@@ -189,6 +205,10 @@ async function readTicketFile(file, kind, month) {
 
 const ticpCell = (t) => {
   if (!t) return '<span class="is-empty">未檢查</span>';
+  if ('table' in t) {
+    if (t.ok) return `<span class="tk-ticp is-ok"><i class="bi bi-check-circle"></i>${esc(DISPATCH_TABLES[t.table].label)}</span>`;
+    return `<span class="tk-ticp is-bad" title="${esc(`不是派車單或派車單明細的格式；缺少：${t.missing.join('、')}`)}"><i class="bi bi-x-circle"></i>缺少 ${t.missing.length} 個欄位</span>`;
+  }
   const bad = [];
   if (t.missing?.length) bad.push(`缺少 ${t.missing.length} 個欄位：${t.missing.join('、')}`);
   if (t.nameError) bad.push(t.nameError);
@@ -311,7 +331,7 @@ export function renderTicketPage(root, { operator, month, session, kind = 'ticke
       <td>${fmtDate(u.uploadedAt)}${tags}</td>
       <td class="tk-file">${files.map((f) => `<div class="tk-file-row${isReplaced(list, u, f.fileName) ? ' is-replaced' : ''}"><i class="bi bi-file-earmark-${/\.zip$/i.test(f.fileName) ? 'zip' : /\.xml$/i.test(f.fileName) ? 'code' : 'spreadsheet'}"></i>${esc(f.fileName)}${isReplaced(list, u, f.fileName) ? '<span class="hb-tag tk-tag tk-tag-muted">已被同名檔取代</span>' : ''}${files.length > 1 ? `<span class="tk-file-sub">${fmtSize(f.size)}｜${num(f.rows)} 筆</span>` : ''}
         ${canDelete ? `<button type="button" class="tk-del" data-at="${esc(u.uploadedAt)}" data-file="${esc(f.fileName)}" aria-label="刪除 ${esc(f.fileName)}" title="刪除檔案"><i class="bi bi-trash"></i></button>` : ''}</div>`).join('')}</td>
-      ${k.ticp ? `<td class="tk-ticpcol">${files.map((f) => `<div>${ticpCell(f.ticp ?? u.ticp)}</div>`).join('')}</td>` : ''}
+      ${k.ticp || k.dispatchCheck ? `<td class="tk-ticpcol">${files.map((f) => `<div>${ticpCell(f.ticp ?? u.ticp)}</div>`).join('')}</td>` : ''}
       <td class="tk-num">${fmtSize(u.size)}</td>
       <td class="tk-num">${num(u.rows)}</td>
       <td>${esc(u.uploadedBy)}</td>
@@ -334,9 +354,9 @@ export function renderTicketPage(root, { operator, month, session, kind = 'ticke
       <div class="rpt-block">
         <h3 class="hb-subtitle">檔案上傳紀錄</h3>
         ${list.length ? `<div class="tk-tablewrap"><table class="tk-table">
-          <thead><tr><th>上傳時間</th><th>檔案名稱</th>${k.ticp ? '<th>TICP 格式</th>' : ''}<th class="tk-num">檔案大小（合計）</th><th class="tk-num">資料筆數（合計）</th><th>上傳者</th><th>備註</th></tr></thead>
+          <thead><tr><th>上傳時間</th><th>檔案名稱</th>${k.ticp ? '<th>TICP 格式</th>' : k.dispatchCheck ? '<th>欄位檢查</th>' : ''}<th class="tk-num">檔案大小（合計）</th><th class="tk-num">資料筆數（合計）</th><th>上傳者</th><th>備註</th></tr></thead>
           <tbody>${rows}</tbody></table></div>
-          <p class="tk-foot">${k.ticp ? `TICP 格式：上傳時檢查檔名（YYYYMM_ic_HUA_業者編號_序號.xml／.zip，月份要和資料月份相同），並以第一筆資料的欄位比對 TICP 的 ${TICP_FIELDS.length} 個欄位（滑過「缺少」可看是哪些欄位）。` : ''}同名的檔案再上傳會取代舊檔，名稱不同視為新增資料；「有效資料筆數」是目前有效檔案的合計。${canDelete ? '系統管理者可刪除檔案；業者不能刪除，只能新增上傳。' : '檔案只有系統管理者可以刪除。'}原型只記錄檔名、大小與筆數，不保存檔案內容。</p>`
+          <p class="tk-foot">${k.dispatchCheck ? `欄位檢查：每個檔案依表頭判斷是「派車單」（${DISPATCH_TABLES.order.fields.length} 欄）或「派車單明細」（${DISPATCH_TABLES.detail.fields.length} 欄），表頭可用英文欄位名稱。每季兩種都要上傳。` : ''}${k.ticp ? `TICP 格式：上傳時檢查檔名（YYYYMM_ic_HUA_業者編號_序號.xml／.zip，月份要和資料月份相同），並以第一筆資料的欄位比對 TICP 的 ${TICP_FIELDS.length} 個欄位（滑過「缺少」可看是哪些欄位）。` : ''}同名的檔案再上傳會取代舊檔，名稱不同視為新增資料；「有效資料筆數」是目前有效檔案的合計。${canDelete ? '系統管理者可刪除檔案；業者不能刪除，只能新增上傳。' : '檔案只有系統管理者可以刪除。'}原型只記錄檔名、大小與筆數，不保存檔案內容。</p>`
         : '<div class="hb-empty">尚未上傳任何檔案。</div>'}
       </div>
       ${commentsBox(review, canComment)}
@@ -382,7 +402,7 @@ export function renderTicketPage(root, { operator, month, session, kind = 'ticke
         <i class="bi bi-file-earmark"></i>
         <span class="tk-picked-name">${esc(f.fileName)}${replacing.has(f.fileName) ? '<span class="hb-tag hb-tag-warn tk-tag">將取代同名舊檔</span>' : ''}</span>
         <span class="tk-picked-meta">${fmtSize(f.size)}｜${f.error ? esc(f.error) : f.rows == null ? '讀取中…' : `${num(f.rows)} 筆`}</span>
-        ${f.rows && k.ticp ? ticpCell(f.ticp) : ''}
+        ${f.rows && (k.ticp || k.dispatchCheck) ? ticpCell(f.ticp) : ''}
         <button type="button" class="tk-picked-x" data-i="${i}" aria-label="移除 ${esc(f.fileName)}"><i class="bi bi-x-lg"></i></button>
       </li>`).join('');
     const good = ok();

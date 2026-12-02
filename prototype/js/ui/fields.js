@@ -254,7 +254,7 @@ function keys(mode, diffCount, diffBase) {
  * 「填寫說明」列預設收合，由頁首的 .guide-toggle 按鈕切換（bindGuideToggle）。
  */
 export function renderReportSheets(operator, fields, { mode, changed, yearMonth, diffCount, diffBase, guideOpen = false, topBar = '', driverPrefill }) {
-  // 公路客運只填路線營運月報（業者名稱營運月報格式，#51）；有市民小巴路線的業者（太魯閣客運）另加一張同格式的表
+  // 公路客運（#51）、太魯閣客運（市民小巴）（#52）只填路線營運月報（業者名稱營運月報格式）
   const line = lineSection(operator, fields, { mode, changed, yearMonth });
   if (!isMotcOperator(operator)) {
     return `<div class="report-sheets ${guideOpen ? 'show-guide' : ''}">${topBar}${line.replace('</h2></div>', `</h2>${keys(mode, diffCount, diffBase)}</div>`)}</div>`;

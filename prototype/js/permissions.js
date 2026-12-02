@@ -20,15 +20,24 @@ function assertRole(role) {
   if (!ROLES.includes(role)) throw new Error(`unknown role: ${role}`);
 }
 
+/** 業者底下的子項目（例：太魯閣客運底下的「太魯閣客運（市民小巴）」，#52）：子項目 id → 母業者 id。由 store 載入資料時設定。 */
+const PARENT = new Map();
+export function setOperatorParents(operators) {
+  PARENT.clear();
+  for (const o of operators ?? []) if (o?.parentId) PARENT.set(o.id, o.parentId);
+}
+/** 這個業者帳號（own）管不管得到 id：自己，或自己底下的子項目。 */
+export const ownsOperator = (own, id) => id !== undefined && own !== undefined && (id === own || PARENT.get(id) === own);
+
 /**
  * Can `role` perform `action`?
- * Operators may only act on their own operator id: ctx = { operatorId, ownOperatorId }.
+ * Operators may only act on their own operator id (or its sub-items): ctx = { operatorId, ownOperatorId }.
  */
 export function can(role, action, ctx = {}) {
   assertRole(role);
   if (!ALLOWED[role].includes(action)) return false;
   if (role === 'operator') {
-    return ctx.operatorId !== undefined && ctx.operatorId === ctx.ownOperatorId;
+    return ownsOperator(ctx.ownOperatorId, ctx.operatorId);
   }
   return true;
 }

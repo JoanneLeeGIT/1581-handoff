@@ -99,7 +99,7 @@ test('業者子分頁：市區公車、幸福巴士 1.0／2.0、公路客運、�
   assert.ok(opNames('t1').every((n) => n.endsWith('公所')));
   assert.deepEqual(opNames('t2').sort(), ['羅山社區發展協會', '花蓮縣卓溪鄉卓清社區發展協會', '花蓮縣萬榮鄉馬遠社區發展協會'].sort());
   assert.deepEqual(opNames('t4'), ['示範公路客運']);
-  assert.deepEqual(opNames('t5'), ['太魯閣客運'], '市民小巴由太魯閣客運營運（#51）');
+  assert.deepEqual(opNames('t5'), ['太魯閣客運（市民小巴）'], '市民小巴由太魯閣客運營運，獨立一項（#51、#52）');
   for (const id of ['t6', 'thi']) assert.deepEqual(opNames(id), []);
 });
 

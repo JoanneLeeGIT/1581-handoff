@@ -484,3 +484,11 @@ table.sheet-line td.is-op input.hb-cellinput:not([data-type="text"]) { text-alig
 /* #44 同名檔取代 */
 .tk-file-row.is-replaced { color: var(--hb-muted2); text-decoration: line-through; text-decoration-color: rgba(0, 0, 0, .25); }
 .tk-file-row.is-replaced .hb-tag { text-decoration: none; }
+
+/* 每季一次的資料：一季一格，橫跨 3 個月份（#54 備註） */
+.hb-cell.is-span { width: auto; margin: 0 3px; }
+
+/* 路線營運月報：匯入 Excel（#54） */
+.rpt-line-import { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
+.rpt-line-import .hb-desc { margin: 0; flex: 1 1 320px; }
+#line-import-result:not(:empty) { margin: 0 0 8px; }

@@ -1,23 +1,31 @@
 // 業者端的上傳區：列表的第一欄從「營運業者」改成「要提供的資料」（2026-11-30 確認 #51）。
 // 一列一種資料：營運月報（每月）、票證資料（每月；幸福巴士暫不納入）、派車單資料（每季；幸福巴士 2.0、市民小巴）。
-// 格子沿用各自總覽的格子（matrix.js、ticketTab.js），點了到同一個內頁。
-import { getOperator, latestComments } from '../store.js';
+// 業者底下有子項目時（太魯閣客運（市民小巴），#52）一併列出：市民小巴營運月報、派車單資料。
+// 每季一次的資料一季一格、橫跨 3 個月份（#54 備註）。格子沿用各自總覽的格子（matrix.js、ticketTab.js），點了到同一個內頁。
+import { getOperator, getOperators, latestComments } from '../store.js';
 import { getToday } from '../clock.js';
-import { needsTicket, needsDispatch, isKindMonth } from '../ticket.js';
+import { ownsOperator } from '../permissions.js';
+import { needsTicket, needsDispatch } from '../ticket.js';
+import { isMotcOperator, lineSheetTitle } from '../lineReport.js';
 import { SCHEDULE } from '../schedule.js';
 import { reportCell, bindReportCells, noteCell, monthsFrom, hideCellTip } from './matrix.js';
-import { fileCell, newestText, bindFileCells } from './ticketTab.js';
+import { fileCells, newestText, bindFileCells } from './ticketTab.js';
 import { esc } from './common.js';
 
 const ASSET = 'assets/figma/';
 
-/** 這家業者要提供哪些資料。 */
+/** 這家業者（或子項目）要提供哪些資料。 */
 export function dataRows(op) {
-  const rows = [{ kind: 'report', label: '營運月報', sub: `每月 ${SCHEDULE.report.deadlineDay} 日前線上填報` }];
-  if (needsTicket(op)) rows.push({ kind: 'ticket', label: '票證資料', sub: `每月 ${SCHEDULE.ticket.deadlineDay} 日前上傳（TICP 格式）` });
-  if (needsDispatch(op)) rows.push({ kind: 'dispatch', label: '派車單資料', sub: `每季首月 ${SCHEDULE.dispatch.deadlineDay} 日前上傳` });
+  if (!op) return [];
+  const report = isMotcOperator(op) ? '營運月報' : lineSheetTitle(op);
+  const rows = [{ op, kind: 'report', label: report, sub: `每月 ${SCHEDULE.report.deadlineDay} 日前線上填報` }];
+  if (needsTicket(op)) rows.push({ op, kind: 'ticket', label: '票證資料', sub: `每月 ${SCHEDULE.ticket.deadlineDay} 日前上傳（TICP 格式）` });
+  if (needsDispatch(op)) rows.push({ op, kind: 'dispatch', label: '派車單資料', sub: `每季首月 ${SCHEDULE.dispatch.deadlineDay} 日前上傳` });
   return rows;
 }
+
+/** 業者帳號要提供的全部資料：自己＋底下的子項目。 */
+export const ownDataRows = (session) => getOperators().filter((o) => ownsOperator(session.operatorId, o.id)).flatMap(dataRows);
 
 export function renderMyTasks(root, { session, year, onYear }) {
   hideCellTip();
@@ -25,8 +33,7 @@ export function renderMyTasks(root, { session, year, onYear }) {
   if (!op) { root.innerHTML = '<div class="hb-empty">找不到業者資料。</div>'; return; }
   const today = getToday();
   const months = monthsFrom(year);
-  const notes = latestComments(op.id);
-  const rows = dataRows(op);
+  const rows = ownDataRows(session);
 
   const head = `<div class="hb-grid hb-grid-t hb-head" role="row">
     <div class="hb-th hb-th-op" role="columnheader">要提供的資料</div>
@@ -35,20 +42,20 @@ export function renderMyTasks(root, { session, year, onYear }) {
   </div>`;
 
   const body = rows.map((r) => {
-    const cells = months.map(({ ym, m }) => (r.kind === 'report'
-      ? reportCell(session, op, ym, m, today, { rowLabel: r.label })
-      : fileCell(op, ym, today, r.kind, { rowLabel: r.label }))).join('');
+    const sub = r.op.id === op.id ? r.sub : `${r.op.name}｜${r.sub}`;
+    const cells = r.kind === 'report'
+      ? months.map(({ ym, m }) => reportCell(session, r.op, ym, m, today, { rowLabel: r.label })).join('')
+      : fileCells(r.op, months, today, r.kind, { rowLabel: r.label });
     const last = r.kind === 'report'
-      ? noteCell(notes.county, { session, opId: op.id, kind: 'county' })
-      : `<div class="hb-note" role="cell">${newestText(op, r.kind)}</div>`;
-    return `<div class="hb-grid hb-grid-t hb-row" role="row" data-kind="${r.kind}">
-      <div class="hb-op" role="rowheader"><span class="hb-op-name">${esc(r.label)}</span><span class="hb-op-sub">${esc(r.sub)}</span></div>
+      ? noteCell(latestComments(r.op.id).county, { session, opId: r.op.id, kind: 'county' })
+      : `<div class="hb-note" role="cell">${newestText(r.op, r.kind)}</div>`;
+    return `<div class="hb-grid hb-grid-t hb-row" role="row" data-kind="${r.kind}" data-op="${esc(r.op.id)}">
+      <div class="hb-op" role="rowheader"><span class="hb-op-name">${esc(r.label)}</span><span class="hb-op-sub">${esc(sub)}</span></div>
       ${cells}${last}
     </div>`;
   }).join('');
 
-  const quarterNote = rows.some((r) => r.kind === 'dispatch') && months.some((x) => !isKindMonth('dispatch', x.ym))
-    ? '派車單資料每季提供一次，格子在每季最後一個月（3、6、9、12 月）。' : '';
+  const quarterNote = rows.some((r) => r.kind === 'dispatch') ? '派車單資料每季提供一次，一季一格（橫跨 3 個月份）。' : '';
 
   root.innerHTML = `
     <div class="hb-section">

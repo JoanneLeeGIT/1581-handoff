@@ -9,7 +9,7 @@ import { renderFillPage } from './fillForm.js';
 import { renderViewPage } from './viewReport.js';
 import { openExportDialog, showUploadHelp } from './download.js';
 import { renderTicketMatrix, renderTicketLegend, renderTicketPage, showTicketHelp } from './ticketTab.js';
-import { renderMyTasks, dataRows } from './myTasks.js';
+import { renderMyTasks, ownDataRows } from './myTasks.js';
 import { renderOverview as renderTaskOverview, renderRole as renderTaskRole } from './monthlyTasks.js';
 import { ROLES, MANUAL, defaultRoleTab, visibleTabs, roleOperators } from '../monthlyTasks.js';
 import { qs, esc, toast, msg, backLink, showModal } from './common.js';
@@ -63,7 +63,7 @@ export async function initIndexPage() {
     const helpBtn = (id, text) => `<button type="button" class="hb-btn" data-help="${id}"><span class="hb-ic-msg"><img src="${A}ic-message.svg" width="16.9551" height="17" alt=""></span>${text}</button>`;
     const HELP_TEXT = { report: '填報說明', ticket: '票證上傳說明', dispatch: '派車單上傳說明' };
     const helps = tab === 'mine'
-      ? dataRows(getOperator(session.operatorId)).map((r) => helpBtn(r.kind, HELP_TEXT[r.kind])).join('')
+      ? [...new Set(ownDataRows(session).map((r) => r.kind))].map((k) => helpBtn(k, HELP_TEXT[k])).join('')
       : helpBtn(tab === 'monthly' ? 'report' : tab, tab === 'monthly' ? '填報說明' : '上傳說明');
     const canExport = can(session.role, 'export') || (isOp && can('operator', 'exportOwn', { operatorId: session.operatorId, ownOperatorId: session.operatorId }));
     const exportBtn = (tab === 'monthly' || tab === 'mine') && canExport

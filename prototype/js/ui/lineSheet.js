@@ -1,6 +1,6 @@
 // 路線營運月報的表格（公路客運整份月報、太魯閣客運的市民小巴表，#51）。填報（edit）與檢視（view）共用。
 // 欄位定義在 ../lineReport.js；這裡只負責畫與讀值。樣式沿用報表式表格 table.hb-sheet。
-import { LINE_COLS, LINE_COL, LINE_KIND, lineRoutesOf, lineSheetTitle, computeLine, rocYearMonth, linePath } from '../lineReport.js';
+import { LINE_COLS, LINE_COL, LINE_KIND, lineRoutesOf, lineSheetTitle, computeLine, westYearMonth, lineOperatorName, linePath, parseLineRows } from '../lineReport.js';
 import { parseCell } from '../reportLayout.js';
 import { esc, fmtNum, fmtInput } from './common.js';
 
@@ -29,7 +29,7 @@ function viewCell(route, c, v, changed) {
 export function lineSection(operator, fields, { mode, changed, yearMonth }) {
   const routes = lineRoutesOf(operator, yearMonth);
   if (!routes.length) return '';
-  const { year, month } = rocYearMonth(yearMonth);
+  const { year, month } = westYearMonth(yearMonth);
   const line = fields?.line ?? {};
   const head = `<tr>${LINE_COLS.map((c, i) => `<th scope="col" class="${c.src === 'sys' ? 'is-sys' : c.src === 'calc' ? 'is-calc' : 'is-op'}${i === 2 ? ' frz frz-a frz-last' : ''}"${c.hint ? ` title="${esc(c.hint)}"` : ''}>${esc(c.label)}</th>`).join('')}</tr>`;
   let col = 0;
@@ -37,7 +37,7 @@ export function lineSection(operator, fields, { mode, changed, yearMonth }) {
   const rows = routes.map((r, i) => {
     const v = line[r.routeName] ?? {};
     const calc = computeLine(v);
-    const sys = { year, month, routeName: r.routeName, operatorName: operator.name, od: r.od, mileage: r.mileage, vehicleKind: LINE_KIND[r.kind] ?? '' };
+    const sys = { year, month, routeName: r.routeName, operatorName: lineOperatorName(operator), od: r.od, mileage: r.mileage, vehicleKind: LINE_KIND[r.kind] ?? '' };
     const cells = LINE_COLS.map((c) => {
       if (c.src === 'sys') {
         const frz = c.key === 'routeName' ? ' frz frz-a frz-last' : '';
@@ -51,6 +51,10 @@ export function lineSection(operator, fields, { mode, changed, yearMonth }) {
   const title = lineSheetTitle(operator);
   return `<section class="rpt-sec">
       <div class="rpt-sec-head"><h2 class="hb-subtitle">${esc(title)}<span class="rpt-meta">${year} 年 ${month} 月（業者名稱營運月報格式）</span></h2></div>
+      ${mode === 'edit' ? `<div class="rpt-line-import"><button type="button" class="hb-btn" id="line-import"><i class="bi bi-file-earmark-arrow-up"></i>匯入 Excel（範例格式）</button>
+        <input type="file" id="line-import-file" accept=".xlsx,.xls,.csv" hidden>
+        <span class="hb-desc">可用「業者名稱營運月報」範例檔的格式匯入（中文或英文欄位名稱皆可，年可填西元年或民國年），匯入後仍可在畫面上修改再送出。</span></div>
+        <div id="line-import-result" aria-live="polite"></div>` : ''}
       <p class="hb-desc rpt-line-desc">一條路線一列。客座公里、每公里乘客數、每公里營收、運輸效率由系統計算；核定發車班次未核定時留空（匯出為 NULL）。座位數有多種車輛時取平均，並於備註說明。</p>
       <div class="hb-sheetwrap" tabindex="-1" role="region" aria-label="${esc(title)}表格（可左右捲動）">
         <table class="hb-sheet sheet-line">
@@ -61,6 +65,45 @@ export function lineSection(operator, fields, { mode, changed, yearMonth }) {
         </table>
       </div>
     </section>`;
+}
+
+/**
+ * 「匯入 Excel」按鈕（#54）：讀第一個工作表，依路線名稱把業者填寫的欄位填進表格，再觸發 input 事件（重算、進度、未儲存提示）。
+ */
+export function bindLineImport(root, operator, yearMonth, { toast }) {
+  const btn = root.querySelector('#line-import');
+  const file = root.querySelector('#line-import-file');
+  const out = root.querySelector('#line-import-result');
+  if (!btn || !file) return;
+  btn.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files?.[0];
+    file.value = '';
+    if (!f) return;
+    try {
+      if (!window.XLSX) throw new Error('Excel 函式庫未載入（需要連線到網際網路）');
+      const wb = window.XLSX.read(await f.arrayBuffer(), { type: 'array', codepage: 65001 });
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false, raw: true });
+      const res = parseLineRows(rows, operator, yearMonth);
+      let n = 0;
+      for (const [route, v] of Object.entries(res.values)) {
+        for (const [key, val] of Object.entries(v)) {
+          const el = root.querySelector(`input.line[data-route="${CSS.escape(route)}"][data-key="${key}"]`);
+          if (!el) continue;
+          el.value = val === null || val === undefined ? '' : LINE_COL[key].type === 'text' ? val : fmtInput(val);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          n += 1;
+        }
+      }
+      const ok = res.matched.length;
+      out.innerHTML = `<div class="hb-msg ${res.warnings.length ? 'hb-msg-warn' : 'hb-msg-success'}"><i class="bi ${ok ? 'bi-check-circle' : 'bi-exclamation-triangle'}"></i><div class="hb-msg-body">`
+        + `${ok ? `已從「${esc(f.name)}」匯入 ${ok} 條路線（${n} 格），請確認後再送出。` : `「${esc(f.name)}」沒有可匯入的資料。`}`
+        + `${res.warnings.length ? `<ul class="mb-0">${res.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}</div></div>`;
+      if (ok) toast(`已匯入 ${ok} 條路線`);
+    } catch (e) {
+      out.innerHTML = `<div class="hb-msg hb-msg-warn"><i class="bi bi-exclamation-triangle"></i><div class="hb-msg-body">無法讀取「${esc(f.name)}」：${esc(e.message)}</div></div>`;
+    }
+  };
 }
 
 /** 依目前輸入重算系統計算欄。 */

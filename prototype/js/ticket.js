@@ -21,11 +21,11 @@ export const TICKET_STATUS = {
   changeRequested: '申請變更',
 };
 
-/** 哪些業者要上傳票證資料：幸福巴士暫不納入。 */
-export const needsTicket = (op) => Boolean(op) && op.type !== 'happybus';
+/** 哪些業者要上傳票證資料：幸福巴士暫不納入；市民小巴的票證在太魯閣客運的 TICP 檔裡，不另列（#52）。 */
+export const needsTicket = (op) => Boolean(op) && op.type !== 'happybus' && op.type !== 'minibus';
 
-/** 哪些業者要上傳派車單資料：幸福巴士 2.0、有市民小巴路線的業者（太魯閣客運）。 */
-export const needsDispatch = (op) => Boolean(op) && ((op.type === 'happybus' && op.happybusVersion === '2.0') || (op.lineRoutes ?? []).some((r) => r.kind === 'minibus'));
+/** 哪些業者要上傳派車單資料：幸福巴士 2.0、市民小巴（太魯閣客運（市民小巴），#52）。 */
+export const needsDispatch = (op) => Boolean(op) && ((op.type === 'happybus' && op.happybusVersion === '2.0') || op.type === 'minibus');
 
 /**
  * 上傳資料的種類。label：畫面名稱；needs：哪些業者要上傳；quarterly：每季一次（資料月份＝季末月）；
@@ -33,9 +33,9 @@ export const needsDispatch = (op) => Boolean(op) && ((op.type === 'happybus' && 
  */
 export const FILE_KINDS = {
   ticket: { id: 'ticket', label: '票證資料', needs: needsTicket, quarterly: false, ext: ['xml', 'zip'], accept: '.xml,.zip,text/xml,application/xml,application/zip,application/x-zip-compressed', extText: 'XML，或把同月份的 XML 放在同一個壓縮檔（.zip）', ticp: true,
-    notRequired: '幸福巴士暫不需提供票證資料。', who: '市區公車、公路客運、市民小巴（太魯閣客運）' },
-  dispatch: { id: 'dispatch', label: '派車單資料', needs: needsDispatch, quarterly: true, ext: ['csv', 'xlsx', 'xls'], accept: '.csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extText: 'CSV 或 Excel（.csv、.xlsx、.xls）', ticp: false,
-    notRequired: '只有幸福巴士 2.0 與市民小巴需要提供派車單資料。', who: '幸福巴士 2.0、市民小巴（太魯閣客運）' },
+    notRequired: '幸福巴士暫不需提供票證資料。', who: '市區公車、公路客運（市民小巴的票證併在太魯閣客運的檔案）' },
+  dispatch: { id: 'dispatch', label: '派車單資料', needs: needsDispatch, quarterly: true, ext: ['csv', 'xlsx', 'xls', 'xml'], accept: '.csv,.xlsx,.xls,.xml,text/csv,text/xml,application/xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extText: 'CSV、Excel 或 XML（.csv、.xlsx、.xls、.xml）', ticp: false, dispatchCheck: true,
+    notRequired: '只有幸福巴士 2.0 與市民小巴需要提供派車單資料。', who: '幸福巴士 2.0、太魯閣客運（市民小巴）' },
 };
 export const kindOf = (kind) => FILE_KINDS[kind] ?? FILE_KINDS.ticket;
 
@@ -167,6 +167,26 @@ export function checkTicpName(name, key) {
 }
 
 /** 依表頭檢查是否符合 TICP 欄位：回傳 { ok, missing }。 */
+/**
+ * 派車單資料的欄位（#53，依「市民小巴預約單及營運資料索取」附表 1、2；雷門提供的派車單同附表 1）。
+ * 每季要有兩種檔：派車單（每班一筆）、派車單明細（每位乘客或每張預約單一筆，以派車單號對照）。
+ */
+export const DISPATCH_TABLES = {
+  order: { label: '派車單', fields: ['TAKE_DATE', 'OPERATOR', 'SENDORDER_ID', 'START_TIME', 'END_TIME', 'CAR_NUMBER', 'MILEAGE', 'NOTE'],
+    zh: ['日期', '營運業者', '派車單號', '發車時間', '抵達時間', '車牌號碼', '班次里程', '備註'] },
+  detail: { label: '派車單明細', fields: ['SENDORDER_ID', 'PASSENGER_ORDER_LIST_ID', 'TAKE_DATE', 'PAS_NAME', 'ID_TYPE', 'RESERVE_NUM', 'ACTUAL_NUM', 'START_PLACE', 'START_PLACE_LNG', 'START_PLACE_LAT',
+    'START_VILLNAME', 'TAKE_TIME', 'END_PLACE', 'END_PLACE_LNG', 'END_PLACE_LAT', 'END_VILLNAME', 'AVR_TIME', 'TAKE_CONDITION', 'NOTE'] },
+};
+
+/** 派車單檔案的表頭比對：符合派車單或派車單明細其中一種。回傳 { ok, table, missing }（不符時列出較接近那一種缺的欄位）。 */
+export function checkDispatchHeader(header) {
+  const have = new Set((header ?? []).map((h) => String(h ?? '').trim().toUpperCase()));
+  const res = Object.entries(DISPATCH_TABLES).map(([table, t]) => ({ table, missing: t.fields.filter((f, i) => !have.has(f) && !(t.zh && have.has(t.zh[i]))) }))
+    .sort((a, b) => a.missing.length / DISPATCH_TABLES[a.table].fields.length - b.missing.length / DISPATCH_TABLES[b.table].fields.length);
+  const best = res[0];
+  return { ok: !best.missing.length, table: best.missing.length ? '' : best.table, missing: best.missing };
+}
+
 export function checkTicpHeader(header) {
   const have = new Set((header ?? []).map((h) => String(h ?? '').trim().toLowerCase()));
   const missing = TICP_FIELDS.filter((f) => !have.has(f.toLowerCase()));

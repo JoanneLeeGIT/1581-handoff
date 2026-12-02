@@ -1,6 +1,7 @@
 // Overview matrix: operators x months, status icons, latest notes (FR-001, FR-002, FR-010, FR-012, FR-013).
 // 版面照 Figma「月報及票證上傳」（管理者端 4287:155211、業者端 4276:149640）。
 import { getStatus, STATUS } from '../status.js';
+import { ownsOperator } from '../permissions.js';
 import { getOperators, getReport, latestComments } from '../store.js';
 import { latestComment } from '../threads.js';
 import { plainText } from '../richtext.js';
@@ -27,7 +28,7 @@ export function routeFor(session, status) {
 }
 
 export const visibleOperators = (session) =>
-  getOperators().filter((o) => session.role !== 'operator' || o.id === session.operatorId);
+  getOperators().filter((o) => session.role !== 'operator' || ownsOperator(session.operatorId, o.id));
 
 /** 業者端滑過格子時的白色提示（Figma 4287:166639 等）。 */
 const OPERATOR_HINT = {

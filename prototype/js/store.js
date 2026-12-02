@@ -4,7 +4,7 @@
 import { getToday } from './clock.js';
 import { applyAction, canSaveDraft } from './status.js';
 import { addVersion } from './versions.js';
-import { can } from './permissions.js';
+import { can, setOperatorParents } from './permissions.js';
 import { createThread, replyThread, setThreadStatus, toggleReaction, resolveAll, openThreads, latestComment, migrateNotes } from './threads.js';
 import { isTicketFile, mergeFiles, kindOf, isKindMonth, afterUpload, applyTicketAction, deriveTicketReviews, reviewKey } from './ticket.js';
 import { expectedOperators } from './operators.js';
@@ -20,6 +20,7 @@ function normalize(s) {
   if (s && !s.ticketReviews) s.ticketReviews = deriveTicketReviews(s.ticketUploads);
   // 派車單資料（2026-11-30 新增，#51）
   if (s) { s.dispatchUploads ??= []; s.dispatchReviews ??= {}; }
+  setOperatorParents(s?.operators);
   return s;
 }
 
@@ -86,6 +87,11 @@ export async function initStore() {
       if (state.operators?.some((o) => o.id === 'op_demo_m1' || (o.type === 'highway' && !o.lineRoutes)) || !state.operators?.some((o) => o.lineRoutes?.some((r) => r.kind === 'minibus'))) {
         try { migrateLineReports(state, await loadSeed()); } catch { /* 補不到就維持原樣 */ }
       }
+      // 第四輪待確認 #52（2026-12-02）：市民小巴獨立一項（太魯閣客運底下的子項目），不再放在太魯閣客運的月報裡
+      if (state.operators?.some((o) => o.type !== 'minibus' && o.lineRoutes?.some((r) => r.kind === 'minibus'))) {
+        try { splitMinibus(state, await loadSeed()); } catch { /* 補不到就維持原樣 */ }
+      }
+      setOperatorParents(state.operators);
       persist();
       return state;
     }
@@ -115,6 +121,27 @@ function migrateLineReports(st, seed) {
   st.ticketUploads = (st.ticketUploads ?? []).filter((u) => !gone.has(u.operatorId));
   st.ticketReviews = Object.fromEntries(Object.entries(st.ticketReviews ?? {}).filter(([k]) => !gone.has(k.split('|')[0])));
   if (!st.dispatchUploads?.length) { st.dispatchUploads = structuredClone(seed.dispatchUploads ?? []); st.dispatchReviews = structuredClone(seed.dispatchReviews ?? {}); }
+}
+
+/** #52 的舊資料轉換：市民小巴改成獨立一項（子項目、月報、派車單從示範資料補上），太魯閣客運月報拿掉市民小巴的表。 */
+function splitMinibus(st, seed) {
+  const subs = seed.operators.filter((o) => o.parentId);
+  const ids = new Set(subs.map((o) => o.id));
+  const parents = new Set(subs.map((o) => o.parentId));
+  st.operators = st.operators.filter((o) => !ids.has(o.id)).map((o) => {
+    if (!parents.has(o.id)) return o;
+    const { lineRoutes, ...rest } = o;
+    return rest;
+  });
+  for (const sub of subs) st.operators.splice(st.operators.findIndex((o) => o.id === sub.parentId) + 1, 0, structuredClone(sub));
+  for (const r of st.reports) {
+    if (!parents.has(r.operatorId)) continue;
+    for (const v of r.versions ?? []) if (v.fields) delete v.fields.line;
+    if (r.draft?.fields) delete r.draft.fields.line;
+  }
+  st.reports = st.reports.filter((r) => !ids.has(r.operatorId)).concat(structuredClone(seed.reports.filter((r) => ids.has(r.operatorId))));
+  st.dispatchUploads = structuredClone(seed.dispatchUploads ?? []);
+  st.dispatchReviews = structuredClone(seed.dispatchReviews ?? {});
 }
 
 /** Re-read from storage (another tab may have written). Returns true if something changed. */

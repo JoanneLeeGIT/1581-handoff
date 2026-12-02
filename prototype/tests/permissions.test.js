@@ -62,3 +62,13 @@ test('operators and read-only users can never change a route service mode', () =
   assert.equal(canChangeServiceMode('admin'), false);
   assert.throws(() => canChangeServiceMode('nobody'));
 });
+
+test('業者帳號可以處理自己底下的子項目（太魯閣客運（市民小巴），#52）', async () => {
+  const { can, setOperatorParents, ownsOperator } = await import('../js/permissions.js');
+  setOperatorParents([{ id: 'u5' }, { id: 'u5_mb', parentId: 'u5' }, { id: 'u1' }]);
+  assert.equal(ownsOperator('u5', 'u5_mb'), true);
+  assert.equal(can('operator', 'submit', { operatorId: 'u5_mb', ownOperatorId: 'u5' }), true);
+  assert.equal(can('operator', 'submit', { operatorId: 'u5_mb', ownOperatorId: 'u1' }), false);
+  assert.equal(can('operator', 'submit', { operatorId: 'u5', ownOperatorId: 'u5_mb' }), false, '子項目不能反過來管母業者');
+  setOperatorParents([]);
+});
