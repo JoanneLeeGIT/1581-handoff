@@ -2,7 +2,7 @@
 //   公路客運不列入交通部「市區汽車客運業營運概況」，改用「業者名稱營運月報」格式（上傳檔案說明及範例）；
 //   市民小巴由太魯閣客運營運，路線清單依太魯閣客運市民小巴營運月報。
 // 2026-12-02 確認：市民小巴獨立一項「太魯閣客運（市民小巴）」，填法同公路客運（#52）；可依範例檔匯入 Excel（#54）；
-//   系統內一律用西元年，匯出時可選民國年（#55）。
+//   系統內一律用西元年；匯出的路線營運月報也用西元年（2026-12-04，不再提供民國年選項）。
 // 一條路線一列，共 22 欄，欄位順序同範例檔的「月報範例」工作表。
 
 /**
@@ -77,7 +77,7 @@ export const rocYearMonth = (ym) => ({ year: Number(ym.slice(0, 4)) - 1911, mont
 /** 'YYYY-MM' → 西元年、月（系統內統一用西元年，#55）。 */
 export const westYearMonth = (ym) => ({ year: Number(ym.slice(0, 4)), month: Number(ym.slice(5, 7)) });
 
-/** 一列的 22 個值（匯出用）。v：fields.line[路線名稱]。roc：年用民國年（預設西元年，#55）。 */
+/** 一列的 22 個值（匯出用）。v：fields.line[路線名稱]。roc：年用民國年（保留給匯入判斷用；匯出一律西元年，2026-12-04）。 */
 export function lineRow(operator, route, v, yearMonth, { roc = false } = {}) {
   const { year, month } = (roc ? rocYearMonth : westYearMonth)(yearMonth);
   const c = computeLine(v);

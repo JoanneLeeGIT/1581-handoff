@@ -60,12 +60,25 @@ test('uploads are filtered by operator and month, newest first', () => {
   assert.deepEqual(uploadsFor(list, 'a', '2026-10').map((u) => u.uploadedAt.slice(8, 10)), ['03', '01']);
 });
 
-test('票證只收 TICP 的 XML、ZIP（#44）；派車單收 CSV、Excel（#51）', async () => {
-  const { isTicketFile } = await import('../js/ticket.js');
-  for (const n of ['ticp.XML', '202510_ic_HUA_0901_01.zip']) assert.equal(isTicketFile(n), true, n);
-  for (const n of ['a.csv', 'B.XLSX', 'a.pdf', 'a.png', 'csv', 'a.xml.pdf', '', undefined]) assert.equal(isTicketFile(n), false, String(n));
+test('票證收 CSV、Excel、XML＋ZIP、RAR；派車單收 CSV、Excel、XML（2026-12-04）', async () => {
+  const { isTicketFile, isArchive } = await import('../js/ticket.js');
+  for (const n of ['ticp.XML', 'a.csv', 'B.XLSX', 'c.xls', '202510_ic_HUA_0901_01.zip', 'd.RAR']) assert.equal(isTicketFile(n), true, n);
+  for (const n of ['a.pdf', 'a.png', 'csv', 'a.xml.pdf', 'a.7z', '', undefined]) assert.equal(isTicketFile(n), false, String(n));
   for (const n of ['a.csv', 'B.XLSX', '派車單.xls', '派車單明細.xml']) assert.equal(isTicketFile(n, 'dispatch'), true, n);
-  for (const n of ['a.zip', 'a.pdf']) assert.equal(isTicketFile(n, 'dispatch'), false, n);
+  for (const n of ['a.zip', 'a.rar', 'a.pdf']) assert.equal(isTicketFile(n, 'dispatch'), false, n);
+  assert.equal(isArchive('a.ZIP'), true);
+  assert.equal(isArchive('a.rar'), true);
+  assert.equal(isArchive('a.xml'), false);
+  assert.equal(isArchive('a.zip', 'dispatch'), false, '派車單不收壓縮檔');
+});
+
+test('壓縮檔不計筆數：rowsText 標示待人工檢核', async () => {
+  const { rowsText, mergeFiles } = await import('../js/ticket.js');
+  assert.equal(rowsText([{ fileName: 'a.xml', rows: 1200 }]), '1,200 筆');
+  assert.equal(rowsText([{ fileName: 'a.zip', rows: 0, manual: true }]), '筆數待人工檢核');
+  assert.equal(rowsText([{ fileName: 'a.xml', rows: 5 }, { fileName: 'b.rar', rows: 0, manual: true }]), '5 筆＋壓縮檔待人工檢核');
+  assert.equal(rowsText({ fileName: 'a.csv', rows: 3 }), '3 筆', '舊紀錄（單一檔案）');
+  assert.equal(mergeFiles([{ fileName: 'a.zip', rows: 0, manual: true }, { fileName: 'b.xml', rows: 2 }]).manual, 1);
 });
 
 test('multi-file upload: totals, dedupe by name, old single-file records', async () => {
@@ -111,6 +124,8 @@ test('TICP 檔名：YYYYMM_ic_HUA_業者編號_序號.xml／.zip，月份要和�
   const { checkTicpName } = await import('../js/ticket.js');
   assert.deepEqual(checkTicpName('202510_ic_HUA_0901_01.xml', '2025-10'), { ok: true, month: '2025-10' });
   assert.equal(checkTicpName('202510_IC_hua_0901_02.ZIP', '2025-10').ok, true);
+  assert.equal(checkTicpName('202510_ic_HUA_0901_03.rar', '2025-10').ok, true);
+  assert.equal(checkTicpName('202510_ic_HUA_0901_04.csv', '2025-10').ok, true);
   assert.equal(checkTicpName('票證資料_202510.xml', '2025-10').ok, false);
   assert.equal(checkTicpName('202509_ic_HUA_0901_01.xml', '2025-10').ok, false, '月份不同');
 });

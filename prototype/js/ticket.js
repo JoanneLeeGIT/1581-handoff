@@ -32,12 +32,16 @@ export const needsDispatch = (op) => Boolean(op) && ((op.type === 'happybus' && 
  * ext／accept：接受的檔案；ticp：是否檢查 TICP 欄位與檔名；publish：上架說明。
  */
 export const FILE_KINDS = {
-  ticket: { id: 'ticket', label: '票證資料', needs: needsTicket, quarterly: false, ext: ['xml', 'zip'], accept: '.xml,.zip,text/xml,application/xml,application/zip,application/x-zip-compressed', extText: 'XML，或把同月份的 XML 放在同一個壓縮檔（.zip）', ticp: true,
+  // 2026-12-04：票證收 CSV、Excel、XML（檢查 TICP 欄位），另可上傳壓縮檔 ZIP、RAR（不檢查欄位，顯示「無法自動檢核，待人工檢核」）。
+  ticket: { id: 'ticket', label: '票證資料', needs: needsTicket, quarterly: false, ext: ['csv', 'xlsx', 'xls', 'xml', 'zip', 'rar'], archive: ['zip', 'rar'], accept: '.csv,.xlsx,.xls,.xml,text/csv,text/xml,application/xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.zip,.rar,application/zip,application/x-zip-compressed,application/vnd.rar,application/x-rar-compressed', extText: 'CSV、Excel、XML（會檢查欄位），或壓縮檔 ZIP、RAR（不自動檢核，待人工檢核）', ticp: true,
     notRequired: '幸福巴士暫不需提供票證資料。', who: '市區公車、公路客運（市民小巴的票證併在太魯閣客運的檔案）' },
   dispatch: { id: 'dispatch', label: '派車單資料', needs: needsDispatch, quarterly: true, ext: ['csv', 'xlsx', 'xls', 'xml'], accept: '.csv,.xlsx,.xls,.xml,text/csv,text/xml,application/xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extText: 'CSV、Excel 或 XML（.csv、.xlsx、.xls、.xml）', ticp: false, dispatchCheck: true,
     notRequired: '只有幸福巴士 2.0 與市民小巴需要提供派車單資料。', who: '幸福巴士 2.0、太魯閣客運（市民小巴）' },
 };
 export const kindOf = (kind) => FILE_KINDS[kind] ?? FILE_KINDS.ticket;
+
+/** 壓縮檔（ZIP、RAR）：不解壓、不檢查欄位，等系統管理者人工檢核（2026-12-04）。 */
+export const isArchive = (name, kind = 'ticket') => (kindOf(kind).archive ?? []).includes(String(name ?? '').split('.').pop().toLowerCase()) && /\.[^.]+$/.test(name ?? '');
 
 /** 這個月份格要不要上傳：派車單只有季末月（3、6、9、12 月）。 */
 export const isKindMonth = (kind, key) => !kindOf(kind).quarterly || Number(String(key).slice(5, 7)) % 3 === 0;
@@ -154,10 +158,10 @@ export const TICP_FIELDS = [
 ];
 
 /**
- * TICP 檔名規則（「TICP檔案上傳說明」）：YYYYMM_ic_HUA_業者編號_序號.xml，同月份的 XML 可放在同一個壓縮檔（同樣命名，副檔名 .zip）。
+ * TICP 檔名規則（「TICP檔案上傳說明」）：YYYYMM_ic_HUA_業者編號_序號.副檔名（xml、csv、xlsx、xls，壓縮檔 zip、rar 同樣命名）。
  * 例：202510_ic_HUA_0901_01.xml。回傳 { ok, month }（month＝檔名的資料月份 'YYYY-MM'）。
  */
-export const TICP_NAME = /^(\d{4})(\d{2})_ic_HUA_[A-Za-z0-9]+_\d{2}\.(xml|zip)$/i;
+export const TICP_NAME = /^(\d{4})(\d{2})_ic_HUA_[A-Za-z0-9]+_\d{2}\.(xml|csv|xlsx|xls|zip|rar)$/i;
 export function checkTicpName(name, key) {
   const m = TICP_NAME.exec(String(name ?? '').trim());
   if (!m) return { ok: false, error: '檔名不符合 TICP 規則（例：202510_ic_HUA_0901_01.xml）' };
@@ -243,8 +247,8 @@ export function countDataRows(rows) {
 }
 
 /**
- * 接受的檔案：票證依 TICP 規格只收 XML 或 ZIP（2026-11-30 確認 #44，原本的 CSV、Excel 不再收）；
- * 派車單收 CSV、Excel（格式待確認）。圖片、PDF、Word 等一律不收。
+ * 接受的檔案：票證收 CSV、Excel、XML，另可上傳 ZIP、RAR 壓縮檔（2026-12-04，取代 #44 的只收 XML／ZIP）；
+ * 派車單收 CSV、Excel、XML。圖片、PDF、Word 等一律不收。
  */
 export const TICKET_FILE_EXT = FILE_KINDS.ticket.ext;
 export const TICKET_FILE_ACCEPT = FILE_KINDS.ticket.accept;
@@ -258,5 +262,15 @@ export function mergeFiles(files) {
   const map = new Map();
   for (const f of files ?? []) map.set(f.fileName, f);
   const list = [...map.values()];
-  return { files: list, rows: list.reduce((s, f) => s + (f.rows ?? 0), 0), size: list.reduce((s, f) => s + (f.size ?? 0), 0) };
+  const manual = list.filter((f) => f.manual).length;
+  return { files: list, rows: list.reduce((s, f) => s + (f.rows ?? 0), 0), size: list.reduce((s, f) => s + (f.size ?? 0), 0), ...(manual ? { manual } : {}) };
+}
+
+/** 筆數文字：壓縮檔沒有自動計算筆數，標示待人工檢核。files 為檔案清單（或單一上傳紀錄）。 */
+export function rowsText(filesOrUpload) {
+  const files = Array.isArray(filesOrUpload) ? filesOrUpload : uploadFiles(filesOrUpload);
+  const auto = files.filter((f) => !f.manual);
+  const n = auto.reduce((s, f) => s + (f.rows ?? 0), 0).toLocaleString('en-US');
+  if (!auto.length) return '筆數待人工檢核';
+  return files.length > auto.length ? `${n} 筆＋壓縮檔待人工檢核` : `${n} 筆`;
 }

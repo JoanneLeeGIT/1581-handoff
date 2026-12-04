@@ -430,6 +430,7 @@ table.hb-sheet thead th .km-all { position: relative; display: inline-flex; vert
 .tk-ticp { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap; }
 .tk-ticp.is-ok { color: var(--hb-st-completed, #1f7a4d); }
 .tk-ticp.is-bad { color: var(--hb-danger, #b3261e); white-space: normal; }
+.tk-ticp.is-manual { color: #8a5a00; white-space: normal; }
 .tk-ticpcol > div, .tk-file-row { min-height: 28px; display: flex; align-items: center; gap: 6px; }
 .tk-del { margin-left: auto; border: 0; background: none; color: var(--hb-muted2); border-radius: 6px; padding: 2px 6px; cursor: pointer; }
 .tk-del:hover, .tk-del:focus-visible { color: var(--hb-danger, #b3261e); background: #fdecea; outline: none; }

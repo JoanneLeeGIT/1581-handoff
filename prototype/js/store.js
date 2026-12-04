@@ -6,7 +6,7 @@ import { applyAction, canSaveDraft } from './status.js';
 import { addVersion } from './versions.js';
 import { can, setOperatorParents } from './permissions.js';
 import { createThread, replyThread, setThreadStatus, toggleReaction, resolveAll, openThreads, latestComment, migrateNotes } from './threads.js';
-import { isTicketFile, mergeFiles, kindOf, isKindMonth, afterUpload, applyTicketAction, deriveTicketReviews, reviewKey } from './ticket.js';
+import { isTicketFile, mergeFiles, kindOf, isKindMonth, afterUpload, applyTicketAction, deriveTicketReviews, reviewKey, rowsText } from './ticket.js';
 import { expectedOperators } from './operators.js';
 
 const STATE_KEY = 'huabus-proto-state-v2'; // v2：業者與路線改用實際名稱，舊瀏覽器資料不沿用
@@ -394,7 +394,7 @@ export function addTicketUpload(operatorId, month, { files, note, reason }, sess
   const rec = { operatorId, month, fileName, size: m.size, rows: m.rows, files: m.files, note: note?.trim() || '', uploadedAt: at, uploadedBy: userName(session),
     ...(next.isChange ? { change: 'pending', reason: reason.trim() } : {}) };
   setUploads(kind, [...getTicketUploads(kind), rec]);
-  const count = `${m.files.length} 個檔案（${m.rows.toLocaleString('en-US')} 筆）`;
+  const count = `${m.files.length} 個檔案（${rowsText(m.files)}）`;
   saveTicketReview(operatorId, month, {
     ...(review ?? { comments: [] }),
     reviewState: next.reviewState,

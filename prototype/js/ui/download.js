@@ -2,6 +2,7 @@
 // 業者別與駕駛員概況用 ExcelJS 套交通部格式空白表（assets/templates/）；路線別照縣府自行彙整的版面直接畫（#12）。
 // 同一種表格的多個月份放在同一個 Excel、每個月一張工作表（2026-11-30 確認 #46）；選了多種表格時打包成一個 zip（JSZip）。
 // 業者匯出已送出（檢核中、待更新、已完成）的月報；縣府、系統管理者、唯讀單位預設只匯出已完成，可勾選一併匯出檢核中、待更新（#50）。
+// 年份依各報表格式固定：交通部的表（業者別、路線別、駕駛員概況）用民國年，路線營運月報用西元年，不提供選擇（2026-12-04）。
 // 申請變更中的月份以申請前的版本為準（#45、#13）。公路客運不列入交通部市區汽車客運的表，另有「路線營運月報」（#51）。
 // 函式庫都從 CDN 載入（版本固定在 index.html）。
 import { driverEntries, missingOperators, isExportable } from '../export.js';
@@ -22,7 +23,7 @@ const KINDS = [
   { id: 'route', label: '路線別：花蓮縣市區汽車客運業營運概況（路線別）' },
   { id: 'age', label: '駕駛員概況－按年齡及性別分（年報，表號 20621-01-21-2，只有 1 月）', jan: true },
   { id: 'seniority', label: '駕駛員概況－按年資及性別分（年報，表號 20621-01-22-2，只有 1 月）', jan: true },
-  { id: 'line', label: '路線營運月報：公路客運、市民小巴（業者名稱營運月報格式，可選民國年）', line: true },
+  { id: 'line', label: '路線營運月報：公路客運、市民小巴（業者名稱營運月報格式，年用西元年）', line: true },
 ];
 /** 交通部市區汽車客運的表（業者別、路線別、駕駛員概況）只列市區客運、幸福巴士（公路客運不列，#51）。 */
 const isMotcKind = (k) => !KINDS.find((x) => x.id === k)?.line;
@@ -90,9 +91,6 @@ export function openExportDialog() {
         ${kindList.map((k, i) => `<div class="form-check"><input class="form-check-input ex-kind" type="checkbox" id="ex-k-${k.id}" value="${k.id}"${i === 0 ? ' checked' : ''}>
           <label class="form-check-label" for="ex-k-${k.id}">${esc(k.label)}</label></div>`).join('')}
       </fieldset>
-      <div class="mb-3" id="ex-year-wrap" hidden><span class="form-label d-block">路線營運月報的「年」</span>
-        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="ex-year" id="ex-year-w" value="west" checked><label class="form-check-label" for="ex-year-w">西元年（例：2026）</label></div>
-        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="ex-year" id="ex-year-r" value="roc"><label class="form-check-label" for="ex-year-r">民國年（例：115）</label></div></div>
       ${own ? '' : `<div class="mb-3 form-check"><input class="form-check-input" type="checkbox" id="ex-pending">
         <label class="form-check-label" for="ex-pending">一併匯出檢核中、待更新的月份<span class="d-block small text-muted">預設只匯出已完成。檢核中、待更新的數字還沒檢核完，之後可能會改。</span></label></div>`}
       ${own ? '' : `<div class="mb-3" id="ex-op-wrap" hidden><label class="form-label" for="ex-operator">業者（路線別）</label>
@@ -112,7 +110,6 @@ export function openExportDialog() {
     const ks = kinds();
     const wrap = $('#ex-op-wrap');
     if (wrap) wrap.hidden = !ks.includes('route');
-    $('#ex-year-wrap').hidden = !ks.includes('line');
     const n = ks.filter((k) => !isJan(k) || jan.length).length;
     const parts = [`${ms.length} 個月份（${ms[0]}${ms.length > 1 ? ` 至 ${ms.at(-1)}` : ''}）`];
     if (ks.some(isJan)) {
@@ -138,7 +135,6 @@ export function openExportDialog() {
     const routeOp = own?.id ?? ($('#ex-operator')?.value || undefined);
     const pendingToo = Boolean(own) || Boolean($('#ex-pending')?.checked);
     const lineRows = [];
-    const roc = el.querySelector('input[name="ex-year"]:checked')?.value === 'roc';
     const lineMonths = [];
     go.disabled = true;
     $('#ex-result').innerHTML = '';
@@ -159,7 +155,7 @@ export function openExportDialog() {
         if (!pendingToo) all = onlyCompleted(all);
         // 路線營運月報：公路客運＋市民小巴，各月份依序接在同一張表
         if (ks.includes('line')) {
-          const rows = buildLineRows(all.filter((e) => hasLine(e.operator) && isExportable(e.report, ym)).map((e) => ({ operator: e.operator, version: getOfficialVersion(e.report) })), ym, { roc });
+          const rows = buildLineRows(all.filter((e) => hasLine(e.operator) && isExportable(e.report, ym)).map((e) => ({ operator: e.operator, version: getOfficialVersion(e.report) })), ym);
           if (rows.length) { lineRows.push(...rows); lineMonths.push(ym); }
         }
         const entries = all.filter((e) => isMotcOperator(e.operator));
@@ -170,7 +166,7 @@ export function openExportDialog() {
         if (done && lack.length && (ks.includes('operator') || (isDriverMonth(ym) && ks.some(isJan)))) {
           missing.push(`${ym}：${lack.map((o) => o.name).join('、')}`);
         }
-        const roc = rocStatPeriod(ym);
+        const roc = rocStatPeriod(ym); // 交通部的表用民國年月（例：11509）
         for (const k of ks) {
           if (k === 'line') continue;
           if (k === 'operator') {
@@ -201,7 +197,7 @@ export function openExportDialog() {
         files.push({ name: `${span(routeMonths)}_花蓮縣市區汽車客運業營運概況(路線別)${routeOp ? `_${routeOpName}` : ''}.xlsx`, wb: routeWb });
       }
       if (lineRows.length) {
-        const ym = (m) => `${roc ? Number(m.slice(0, 4)) - 1911 : m.slice(0, 4)}${m.slice(5)}`;
+        const ym = (m) => m.replace('-', ''); // 路線營運月報一律西元年（12/4）
         const period = lineMonths.length > 1 ? `${ym(lineMonths[0])}-${ym(lineMonths.at(-1))}` : ym(lineMonths[0]);
         files.push({ name: `${own ? own.name : '公路客運及市民小巴'}營運月報_${period}.xlsx`, wb: lineWorkbook(window.ExcelJS, lineRows, { sheetName: period }).wb });
       }

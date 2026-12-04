@@ -1,7 +1,7 @@
 // 月報本體：照原報表畫成 Excel 般的寬表格，填報畫面（mode=edit）與檢視／檢核畫面（mode=view）共用。
 // 版面結構（表頭、合併儲存格、說明列）定義在 ../reportLayout.js；這裡只負責畫與互動。
 // 樣式用 huabus-theme.css 的「報表式表格」（table.hb-sheet，樣張見 styleguide.html）。
-import { GROUPS, STAT_KEYS, isGroupLocked, getEditableGroups, zeroGroup, visibleGroups } from '../serviceMode.js';
+import { GROUPS, STAT_KEYS, isGroupLocked, getEditableGroups, zeroGroup } from '../serviceMode.js';
 import { FORMULAS, FORMULA_KEYS, formulaOf, formulaText, computePassengerKm, sumValues, withKmNote, kmSourceOf, kmSettingLabel } from '../passengerKm.js';
 import {
   STAT_COLS, GROUP_TITLE, ATTR_KEYS, ATTR_TITLE, VEHICLE_KEYS, FUEL_KEYS, FUEL_LABEL, fuelOf, vehicleDaysOf, shiftVehicleDays,
@@ -177,7 +177,8 @@ function routeFoot(operator, fields, groups) {
 }
 
 function routeSheet(operator, fields, { mode, changed, yearMonth }) {
-  const groups = visibleGroups(operator.routes);
+  // 固定班次、預約班次兩組一律顯示，看得到完整表格；沒用到的組別整組鎖定為 0（2026-12-04，取代 #10 的隱藏做法）
+  const groups = GROUPS;
   const { title, sub } = routeSheetTitle(yearMonth, operator.name);
   return `<div class="hb-sheetwrap sheet-routes-wrap" tabindex="-1" role="region" aria-label="路線別營運概況表格（可左右捲動）">
       <table class="hb-sheet sheet-routes">
